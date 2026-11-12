@@ -11,6 +11,7 @@ defmodule Lunixi.Payment.BasketItem do
     :category2,
     :insurance_category,
     :insurance_data,
+    :product_category,
     insurance_types: []
   ]
 

@@ -40,4 +40,27 @@ defmodule Lunixi.Payment.IntentTest do
     assert {:error, %Lunixi.Error{code: "INTENT"}} =
              Intent.validate(%{intent([1, 2]) | callback_url: "http://merchant.example/return"})
   end
+
+  test "product category is optional and sent as productCategory" do
+    item = %Lunixi.Payment.BasketItem{
+      id: "sku-1",
+      name: "Example",
+      item_type: "PHYSICAL",
+      price: "10050"
+    }
+
+    refute Map.has_key?(Lunixi.Payment.BasketItem.to_map(item), "productCategory")
+
+    assert Lunixi.Payment.BasketItem.to_map(%{item | product_category: "MOBILE_PHONE"})[
+             "productCategory"
+           ] ==
+             "MOBILE_PHONE"
+  end
+
+  test "product category dictionary follows the documented order" do
+    codes = Lunixi.Payment.ProductCategory.all()
+    assert length(codes) == 40
+    assert hd(codes) == "MOBILE_PHONE"
+    assert List.last(codes) == "OTHER"
+  end
 end
