@@ -78,4 +78,55 @@ defmodule Lunixi.Money do
   end
 
   def fields?(_, _), do: true
+
+  # Money members of the subscription and marketplace contracts and the
+  # closed containers they sit in (metadata and provider bodies are opaque).
+  @wire_fields ~w(amount amountMinor price priceAmount paidAmount totalAmount subtotalAmount taxAmount amountPaid legAmount chargeAmount capturedAmount refundedAmount authorizedAmount compensatedAmount requestedAmount refundableAmount nonRefundableAmount disputedAmount legsAmount minAmount maxAmount minAmountMinor maxAmountMinor unitPriceMinor collectedAmountMinor premiumAmount collectedPremiumAmount inForcePremiumAmount cancelledPremiumAmount refundedPremiumAmount refundOpenPremiumAmount insuranceValueAmount priceSnapshotAmount sourceAmountMinor targetAmountMinor taxAmountMinor balanceMinor balanceAfterMinor availableMinor blockedMinor availableWithoutOverdraftMinor overdraftAvailableMinor sourceBalanceAfterMinor targetBalanceAfterMinor balance availableBalance blockedBalance feeAmount feeAmountMinor fixedAmountMinor minTransactionMinor commissionAmountMinor payoutAmountMinor settlementAmountMinor netAmountMinor grossAmountMinor fixedAmount fixedFee fixedFeeMinor mtdVolumeMinor orderAmountMinor capturedAmountMinor cumulativeCapturedMinor remainingCapturableMinor refundAmountMinor cumulativeRefundedMinor remainingRefundableMinor netAmount grossAmount)
+  @wire_containers ~w(data items legs steps pendingSteps schedule promissoryNote notes aggregate refund dispute details payment basketItems sellers scenario counters balances totals orders policies options quote order transfer commission commissionRule fee settlement payout context)
+  @currencies ~w(JPY KWD TRY USD EUR GBP RUB AED SAR QAR CHF CAD AUD CNY AZN)
+
+  @doc false
+  # Subscription and marketplace bodies, filters and answers: every listed
+  # money member is a canonical minor-unit string ("0" included; signed only
+  # for balances), in both directions, without coercion.
+  def wire_fields?(value) when is_list(value), do: Enum.all?(value, &wire_fields?/1)
+
+  def wire_fields?(value) when is_map(value) and not is_struct(value) do
+    Enum.all?(value, fn {name, entry} ->
+      key = to_string(name)
+
+      cond do
+        is_nil(entry) ->
+          true
+
+        key in @wire_fields ->
+          valid?(entry, false, wire_signed?(key))
+
+        key == "suggestedAmountsMinor" ->
+          is_list(entry) and Enum.all?(entry, &valid?(&1, true))
+
+        key in @wire_containers ->
+          wire_fields?(entry)
+
+        true ->
+          true
+      end
+    end)
+  end
+
+  def wire_fields?(_), do: true
+
+  defp wire_signed?(key),
+    do:
+      String.contains?(String.downcase(key), "balance") or
+        key in ~w(availableMinor availableWithoutOverdraftMinor)
+
+  @doc false
+  # A gateway currency (ISO 4217), trimmed and upper-cased, or nil.
+  def supported_currency(value) when is_binary(value) do
+    currency = value |> String.trim() |> String.upcase()
+    if currency in @currencies, do: currency
+  end
+
+  def supported_currency(_), do: nil
 end

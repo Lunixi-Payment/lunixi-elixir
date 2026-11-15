@@ -159,12 +159,17 @@ defmodule Lunixi.TestTLS do
           full -> full
         end
 
+      content_type =
+        if List.keymember?(extra, "content-type", 0),
+          do: [],
+          else: [{"content-type", "application/json"}]
+
       headers =
-        [
-          {"content-type", "application/json"},
-          {"content-length", byte_size(body)},
-          {"connection", "close"}
-        ] ++ extra
+        content_type ++
+          [
+            {"content-length", byte_size(body)},
+            {"connection", "close"}
+          ] ++ extra
 
       response = [
         "HTTP/1.1 #{status} Response\r\n",

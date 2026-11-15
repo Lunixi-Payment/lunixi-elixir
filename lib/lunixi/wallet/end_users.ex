@@ -1,0 +1,88 @@
+defmodule Lunixi.Wallet.EndUsers do
+  @moduledoc "End users, their KYC level, limits and wallets (`/api/v1/wallet/end-users`)."
+  alias Lunixi.Wallet
+
+  @doc """
+  Creates an end user and their default wallet (`POST /end-users`):
+  `programId`, `accountType`, `phone` and optional `externalCustomerId`,
+  `kycRef`, `kycLevelCache`, `displayName`, `corporateAccountId`,
+  `defaultCurrency`. The key is required.
+  """
+  @spec create(Wallet.client(), Wallet.fields(), String.t()) :: Wallet.result()
+  def create(client, request, key),
+    do: Wallet.invoke(client, "createEndUser", body: request, idempotency_key: key)
+
+  @doc "End users (`GET /end-users`). Filters: `programId`, `accountType`, `status`, `corporateAccountId`, `merchantCategoryState`, `limit`, `cursor`."
+  @spec list(Wallet.client(), Wallet.fields()) :: Wallet.page()
+  def list(client, filters \\ %{}), do: Wallet.page(client, "listEndUsers", query: filters)
+
+  @doc "Every end user of `list/2` (a lazy `Stream`; a failed page raises its error)."
+  @spec iterate(Wallet.client(), Wallet.fields()) :: Enumerable.t()
+  def iterate(client, filters \\ %{}), do: Wallet.stream(&list(client, &1), filters)
+
+  @doc "One end user (`GET /end-users/{endUserId}`)."
+  @spec get(Wallet.client(), String.t()) :: Wallet.result()
+  def get(client, end_user_id),
+    do: Wallet.invoke(client, "getEndUser", params: %{"endUserId" => end_user_id})
+
+  @doc "Finds an end user by your own customer id (`GET /end-users/by-external/{externalCustomerId}`)."
+  @spec get_by_external_id(Wallet.client(), String.t(), String.t() | nil) :: Wallet.result()
+  def get_by_external_id(client, external_customer_id, program_id \\ nil),
+    do:
+      Wallet.invoke(client, "getEndUserByExternalId",
+        params: %{"externalCustomerId" => external_customer_id},
+        query: %{"programId" => program_id}
+      )
+
+  @doc "Freezes an end user (`POST /end-users/{endUserId}/freeze`), optional `reason`. The key is required."
+  @spec freeze(Wallet.client(), String.t(), String.t(), Wallet.fields()) :: Wallet.result()
+  def freeze(client, end_user_id, key, request \\ %{}),
+    do:
+      Wallet.invoke(client, "freezeEndUser",
+        params: %{"endUserId" => end_user_id},
+        body: request,
+        idempotency_key: key
+      )
+
+  @doc "Balances of the end user's accounts (`GET /end-users/{endUserId}/balances`)."
+  @spec get_balances(Wallet.client(), String.t()) :: Wallet.result()
+  def get_balances(client, end_user_id),
+    do: Wallet.invoke(client, "getBalances", params: %{"endUserId" => end_user_id})
+
+  @doc "The end user's KYC level (`GET /end-users/{endUserId}/kyc-level`)."
+  @spec get_kyc_level(Wallet.client(), String.t()) :: Wallet.result()
+  def get_kyc_level(client, end_user_id),
+    do: Wallet.invoke(client, "getKycLevel", params: %{"endUserId" => end_user_id})
+
+  @doc """
+  Records the KYC level from your own verification
+  (`PUT /end-users/{endUserId}/kyc-level`): `kycLevel`, `sourceRef` (your KYC
+  session id) and optional `externalCustomerId`, `programId`, `reason`,
+  `effectiveAt`, `expectedCurrentLevel`. The key is required.
+  """
+  @spec update_kyc_level(Wallet.client(), String.t(), Wallet.fields(), String.t()) ::
+          Wallet.result()
+  def update_kyc_level(client, end_user_id, request, key),
+    do:
+      Wallet.invoke(client, "updateKycLevel",
+        params: %{"endUserId" => end_user_id},
+        body: request,
+        idempotency_key: key
+      )
+
+  @doc "Limit usage per operation type (`GET /end-users/{endUserId}/limits`). Filters: `operationType`, `currency`."
+  @spec get_limits(Wallet.client(), String.t(), Wallet.fields()) :: Wallet.result()
+  def get_limits(client, end_user_id, filters \\ %{}),
+    do: Wallet.invoke(client, "getLimits", params: %{"endUserId" => end_user_id}, query: filters)
+
+  @doc "Creates another wallet for the end user (`POST /end-users/{endUserId}/wallets`), optional `name`, `currencies`. The key is required."
+  @spec create_wallet(Wallet.client(), String.t(), String.t(), Wallet.fields()) ::
+          Wallet.result()
+  def create_wallet(client, end_user_id, key, request \\ %{}),
+    do:
+      Wallet.invoke(client, "createWallet",
+        params: %{"endUserId" => end_user_id},
+        body: request,
+        idempotency_key: key
+      )
+end

@@ -97,13 +97,14 @@ defmodule Lunixi.Payment.Intent do
   def validate(_), do: Lunixi.Error.invalid("INTENT")
 
   # A non-empty list of distinct integers 1–36 that contains 1. A duplicate is
-  # an error; it is not removed.
-  defp enabled_installments?([_ | _] = counts) do
+  # an error; it is not removed. Shared by every body that carries the list.
+  @doc false
+  def enabled_installments?([_ | _] = counts) do
     Enum.all?(counts, &(is_integer(&1) and &1 in 1..36)) and 1 in counts and
       length(Enum.uniq(counts)) == length(counts)
   end
 
-  defp enabled_installments?(_), do: false
+  def enabled_installments?(_), do: false
   defp basket?(%{basket_items: []}), do: true
 
   defp basket?(intent) do

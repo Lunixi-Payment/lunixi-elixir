@@ -2,7 +2,7 @@
 
 1.0.1 kanonik küçük birim string para sözleşmesini kullanır. [Geçiş rehberini](../MIGRATION-1.0.md) uygulayın.
 
-Yeni kaynak yaması mağaza sitesi için somut bir sunum örneği ekler. **Varsayılan gömülü ödemedir**: yalnız resmi Lunixi bundle yüklenir ve mevcut form mount edilir; yöntem ve çoklu kart seçenekleri Lunixi panelinde kalır. İsteğe bağlı yönlendirme yalnız backend `paymentPageUrl` adresini, tam HTTPS `pay.lunixi.com/payment/` doğrulamasından sonra kullanır. Adresin token’ı gömülü token’dan farklı olabilir. Eksik adres gömülü ödemeyi engellemez; yönlendirme aynı deneme/anahtarla inceleme veya uzlaştırmada kalır. Tarayıcı token’ından adres üretmeyin. Formdan önce müşteri/sipariş sahipliğini ve yerel tarayıcı CSRF’yi doğrulayın; `Cache-Control: private, no-store` gönderin, mağazanın CSP nonce değerini koruyun; token, HTML ve yönlendirme adreslerini loglamayın. Genel yanıt verisi `paymentPageUrl` alanını korur; yeni tipli ürün eşitliği iddiası yoktur.
+Yeni kaynak yaması mağaza sitesi için somut bir sunum örneği ekler. **Varsayılan gömülü ödemedir**: yalnız resmi Lunixi bundle yüklenir ve mevcut form mount edilir; yöntem ve çoklu kart seçenekleri Lunixi panelinde kalır. İsteğe bağlı yönlendirme yalnız backend `paymentPageUrl` adresini, tam HTTPS `pay.lunixi.com/payment/` doğrulamasından sonra kullanır. Adresin token’ı gömülü token’dan farklı olabilir. Eksik adres gömülü ödemeyi engellemez; yönlendirme aynı deneme/anahtarla inceleme veya uzlaştırmada kalır. Tarayıcı token’ından adres üretmeyin. Formdan önce müşteri/sipariş sahipliğini ve yerel tarayıcı CSRF’yi doğrulayın; `Cache-Control: private, no-store` gönderin, mağazanın CSP nonce değerini koruyun; token, HTML ve yönlendirme adreslerini loglamayın. Genel yanıt verisi `paymentPageUrl` alanını korur (artık her ürünün tipli istemcisi vardır).
 
 [English README](../README.md) · [Elixir dokümantasyonu](https://docs.lunixi.com/tr/sdks/elixir)
 
@@ -50,10 +50,241 @@ intent = %Lunixi.Payment.Intent{
 
 Sipariş toplamını sunucudan okuyun; anahtarı çağrıdan önce kaydedin. Token/HTML yalnız ilgili siparişin yetkili müşterisine `Cache-Control: no-store` ile döner. Yardımcı yalnız `https://cdn.lunixi.com/lunixi-checkout.min.js` dosyasını yükler; mevcut formu açar ve token JSON'unu HTML bağlamı için kaçırır. Ham kart toplamaz. Tutarlar kanonik alt birim string değeridir; `"10050"` = 100,50 TRY. Sepet `price` kalem toplamıdır, toplam intent `amount` ile eşleşir. Kaldırılmış kök tutar alanları reddedilir; taksit/vade farkını form yönetir. `enabled_installments` bu ödeme için formun sunacağı taksit sayılarını yalnızca daraltır (`[1]` = yalnız tek çekim); form, panel ayarlarınızın, kartın ve platform üst sınırının da izin verdiği sayıları gösterir, `nil` kısıt yok demektir. Sayılar 1–36 arası tamsayı, tekrarsız olmalı ve 1'i içermelidir; aksi hâlde `create_intent` istek göndermeden `{:error, %Lunixi.Error{code: "ENABLED_INSTALLMENTS"}}` döner. Liste `enabledInstallments` olarak artan sırada gönderilir. İsteğe bağlı `BasketItem.product_category` (`productCategory` olarak gönderilir) Lunixi ürün kategorisidir; yasal taksit sınırı olan ödeme yöntemleri (ör. alışveriş kredisi) ve diğer platform özellikleri tarafından kullanılır. `Lunixi.Payment.ProductCategory.all/0` bu sürümün bildiği kodları listeler. `nil` alanı göndermez ve mevcut davranışı korur; bilinmeyen kod API tarafından HTTP 400 ile reddedilir. Sözlük yalnız sona ekleme ile büyür; alan bu yüzden string'dir. `preauth`/`force_3d` açık false değerini korur.
 
-`Lunixi.Payments` intent/liste/yöntem/get/capture/refund/void/split akışlarını, `Lunixi.Fraud` değerlendirme/olay/karar sorgularını kapsar. Diğer belgelenmiş `/api/v1/` ürünleri `Lunixi.request` ile aynı imzalı taşıma üzerinden kullanılır; bu sürüm bu ürünlerde tipli yardımcı eşitliği iddia etmez. Zarf, `data`, `page_info` ve ikili `bytes` korunur. Split bekleyen durumda HTTP 400 içeren yanıt dönebilir; ödeme tamamlanmış sayılmaz.
-
 Finansal mutasyonlar 16–128 boşluksuz yazdırılabilir ASCII anahtar ister. Tekrarda anahtar/gövde değişmez, nonce yenilenir. Anahtarsız mutasyon kör tekrarlanmaz. Token, tarayıcı dönüşü, HTTP 200 veya `AUTHORIZED` tahsilat değildir. Merchant/sipariş/ödeme kimliği, beklenen tutar/para birimi ve nihai tahsilat/uzlaştırma durumu eşleşmeden teslimat yapmayın. Belirsiz sonucu yeni denemeden önce uzlaştırın.
 
+## API kapsamı
+
+| Modül | Metotlar |
+|---|---|
+| `Lunixi.Payments` | `create_intent`, `get`, `list`, `methods` / `list_payment_methods`, `capture`, `capture_remaining`, `refund`, `refund_remaining`, `void` |
+| `Lunixi.Payments` ödeme yöntemleri | `direct_method_payment`, `confirm_payment_action`, `resend_payment_action` |
+| `Lunixi.Payments` senet | `get_promissory_notes`, `cancel_promissory_notes`, `download_promissory_note_document` |
+| `Lunixi.Payments` Para Transferi | `list_bank_transfer_exceptions`, `accept_bank_transfer_exception`, `mark_bank_transfer_exception_refunded` |
+| `Lunixi.Payments` parçalı ödeme | `split`, `get_split`, `list_splits`, `refund_split` |
+| `Lunixi.Payments` kartlar ve taksitler | `bin_info`, `installment_options`, `card_taxonomy`, `store_card`, `list_stored_cards`, `get_stored_card`, `deactivate_stored_card` |
+| `Lunixi.Payments` pazaryeri ve analizler | `create_marketplace_intent`, `failover_recovery_analytics`, `provider_credential_analytics` |
+| `Lunixi.PaymentLinks` | `create`, `list`, `get`, `update`, `pause`, `resume`, `deactivate`, `action`, `send`, `qr`, `list_attempts`, `list_payments`, `create_image_upload`, `confirm_image_upload`, `upload_image` |
+| `Lunixi.Reference` | `list_provinces`, `list_districts`, `list_neighborhoods` |
+| `Lunixi.PhysicalPos` | `create_payment`, `create_reversal`, `cancel_payment`, `get_payment`, `list_payments`, `list_transactions`, `get_transaction`, `list_ambiguous_payments`, `get_sales_summary`, `get_tax_summary`, `list_settlements`, `start_settlement`, `list_settlement_runs`, `get_settlement_run`, `iterate_*`, `new_idempotency_key`, `parse_webhook_event` |
+| `Lunixi.PhysicalPosManagement` | Mağazalar, kasalar, banka ve sağlayıcı satırları ile cihaz bağlantılarıyla terminaller, cihazlar, cihaz anahtarları, aktivasyon kodları, gün sonu politikaları, katalog ve genel görünüm |
+| `Lunixi.PhysicalPos.*` değerleri | `Values`, `Events`, `CardData` |
+| `Lunixi.Payment.*` değerleri | `Method`, `ActionType`, `ProviderSelection`, `ProviderSelectionMode`, `PromissoryNote`, `BankTransfer`, `Events`, `PaymentLink` |
+| `Lunixi.Wallet` | `ping`; `Programs`, `EndUsers`, `Wallets`, `Deposits`, `Corporate`, `Fees`, `Transfers`, `Withdrawals`, `Operations`, `Topups`, `Payments`, `Qr`, `BulkPayouts` |
+| `Lunixi.BankConnect` | `list_banks`, `list_connections`, `get_connection`, `list_accounts`, `get_account`, `request_sync`, `list_balances`, `list_transactions`, `get_transaction`, `iterate_*`; `Transfers` (`list_purposes`, `create`, `list`, `get`), `Fx` (`list_rates`, `create_quote`, `create_order`, `list_orders`, `get_order`) |
+| `Lunixi.Sanction` | `screen_name`, `screen_wallet`, `screen_account`, `screen_transaction`, `screen_public_procurement_ban`, `screen_adverse_media`, `evaluate_behavioral_alert`, `list_screening_history`, `register_monitoring`, `list_monitoring_alerts`, `list_monitored_entities`, `list_monitoring_matches`, `get_dataset_freshness`, `search_entities`, `get_entity_profile`, `get_entity_graph`, `get_indirect_exposure`, `get_ownership_aggregation`, `list_blacklist_entries`, `iterate_*`, `clear_screening?` |
+| `Lunixi.Insurance` | `list_products`, `search_products`, `list_reference_values`, `create_quote`, `get_quote`, `create_order`, `list_orders`, `get_order`, `bind_payment`, `confirm_payment`, `issue_policy`, `cancel_order`, `refund_premium`, `create_lead`, `list_leads`, `get_lead`, `get_policy_document`, `get_policy_receipt`, `get_policy_certificate`, `get_reconciliation_summary`, `list_reconciliation_orders`, `export_reconciliation`, `iterate_*`, `consent_from_quote`, `premium_basket_item` |
+| `Lunixi.Fraud` | `evaluate`, `record_event`, `record_batch`, `decisions`, `decision`, `latest_for_payment` |
+| `Lunixi.Subscriptions` | `create`, `get`, `list`, `cancel`, `pause`, `resume`, `change_plan`, `audit_logs`, `active?`, `terminal?`, `portal_url`; `Plans`, `Customers`, `Cards`, `Invoices`, `Portal`, `Products`, `Features`, `Addons`, `Usage`; `Values`, `Events` |
+| `Lunixi.Kyc` | `create_session`, `get_session`, `list_sessions`, `set_jurisdiction`, `set_primary_document`, `upload_document`, `timeline`, `submit`, `manual_review`, `evidence_request`, `merchant_policy`, `update_merchant_policy`, `rotate_webhook_secret`, `webhook_outbox`, `retry_webhook_event`, `erasure_requests`, `session_terminal?`, `assurance_rank`, `assurance_meets?`; `Values`, `Events` |
+| `Lunixi.Identity` | `analyze_sync`, `analyze`, `account_links`, `get_session`, `related_sessions`, `timeline`, `top_sources`, `list_sessions`, `device_shared?`, `link_reasons` |
+| `Lunixi.Marketplace` | `create_checkout_intent`, `charge_marketplace_card`, `charge_marketplace_card2d`, `charge_marketplace_card3d`, alt bayiler (`create_dealer`, `bulk_create_dealers`, `list_dealers`, `get_dealer`, `update_dealer_status`, `onboarding_token`, `dealer_application`, `submit_dealer_application`, `set_dealer_terms`, `sign_dealer_contract`, `activate_dealer`, `record_dealer_kyc_result`), `payout_ledger`, `transactions`, `commission_rules`, `upsert_commission_rule`, `preview_commission_rule`, `resolve_commission`, `create_payout`, `mark_payout_paid`, `bulk_mark_payouts_paid`, `audit_log`, `verify_audit_log`, `onboarding_url` |
+| `Lunixi.request` | Belgelenmiş diğer `/api/v1/` üye işyeri API'lerine imzalı erişim |
+
+Diğer belgelenmiş üye işyeri API'lerine aynı imzalı taşıma ile `Lunixi.request` üzerinden erişebilirsiniz. Zarf, `data`, `page_info` ve ikili `bytes` korunur.
+
+Parçalı ödeme tamsayı toplam/parça tutarlarını, 1–5 parçayı ve tam dengeyi denetler. Kart parçası yöntem bloğu taşımaz; kart dışı parça yalnız kendi `mobileBilling`, `wallet` veya `promissoryNote` bloğunu bir `providerCode` ile taşır (senet parçası `noteCount` kullanır); yemek kartı, açık bankacılık, alışveriş kredisi ve Para Transferi parça olamaz (`SPLIT_LEG_BLOCK`). Yönteme özgü diğer şema doğrulaması gateway'de kalır. `list_splits/2`; `status` ve `currency` (tek değer veya liste), `createdFrom`, `createdTo`, `orderId`, `ownerRef`, `limit` (1–100) ve `after` alır. Bekleyen parçalı ödeme durumunda HTTP 400 içeren yanıt dönebilir; ödeme tamamlanmış sayılmaz. Telafi, kısmi iade ve mutabakat gerektiren durumları açıkça ele alın.
+
+### Ödeme yöntemleri
+
+`list_payment_methods/2` (`methods/2` ile aynı) hesaba açık yöntemleri listeler; her yöntem `blockName`, `providerSelection`, `providerSelectionMode` ve `inputFields` alanlarıyla sağlayıcıları taşır. Sağlayıcı kodunu her zaman bu listeden okuyun. `QR`, `QR_CODE` olarak gönderilir; büyük harfli yöntem kodu olmayan değer yerelde `PAYMENT_METHOD` hatasıyla döner.
+
+`direct_method_payment/3` herhangi bir yöntemle ödemeyi sunucunuzdan başlatır. Gövdeyi `Lunixi.Payment.DirectMethodPayment` ile kurun (ya da aynı kurallarla denetlenen string anahtarlı ham map verin). Idempotency anahtarı zorunludur. Yalnız seçilen yöntemin bloğu gönderilir; kart alanları (`card`, `installment`, `installmentQuoteToken`, `force3D`) yalnız `CARD` yöntemine aittir; blok alanları `Lunixi.Payment.MethodFields` biçim sınırlarını izler; alışveriş kredisi 1–100 sepet kalemi ister.
+
+```elixir
+alias Lunixi.Payment.{DirectMethodPayment, Method}
+
+request =
+  DirectMethodPayment.new("10000", "TRY", "order-1001")
+  |> DirectMethodPayment.with_method_fields(Method.mobile_billing(), provider_code, %{
+    "gsmNumber" => "+905321234567"
+  })
+
+{:ok, response} = Lunixi.Payments.direct_method_payment(MyApp.Lunixi, request, persisted_key)
+```
+
+`data.action` geldiğinde (`Lunixi.Payment.ActionType`) adımı `confirm_payment_action(client, payment_id, action_id, %{"otp" => "123456"})` ile tamamlayın (yalnız `otp`, `consentAccepted` ve/veya `fields`) ya da `resend_payment_action/3` ile yeni kod isteyin.
+
+### Senetle Ödeme
+
+Planı `with_promissory_note_schedule/2` (tarih sırasında, toplamı `amount` değerine eşit 1–24 satır `%{"amount" => ..., "dueDate" => "YYYY-MM-DD"}`) veya `with_promissory_note_count/2` (1–24) ile verin, ikisini birden değil. `get_promissory_notes/2` senetleri listeler, `cancel_promissory_notes/4` açık senetlerin tümünü ya da verilen seri numaralarını iptal eder, `download_promissory_note_document/3` yazdırılabilir PDF'i `response.bytes` içinde döndürür (`locale` `"tr-TR"` veya `"en-GB"`). Senet olayları `Lunixi.Payment.Events` içindedir (`promissory_note_paid/0`, …).
+
+### Para Transferi
+
+Para Transferi ödemesi yalnız alıcının bankasını taşır: `with_method_fields("BANK_TRANSFER", nil, %{"bankCode" => "0062"})`; sağlayıcı kodu yerelde reddedilir. `Lunixi.Payment.BankTransfer.other_banks_code/0` (`"9999"`) "Diğer bankalar" seçeneğidir. `DISPLAY` adımı alıcıya gösterilecek transfer talimatını taşır:
+
+```elixir
+case Lunixi.Payment.BankTransfer.instruction(response) do
+  %Lunixi.Payment.BankTransfer.Instruction{} = instruction -> show_transfer(instruction)
+  nil -> :no_transfer_instruction
+end
+```
+
+Transfer, açıklamasındaki ödeme koduyla ödemeye eşleştirilir. Geç, eksik ve fazla gelen transferler istisnadır: `list_bank_transfer_exceptions(client, environment: "LIVE", status: "PENDING_DECISION", limit: 50)` ile listeleyin, ardından istisna UUID'siyle `accept_bank_transfer_exception/2` veya `mark_bank_transfer_exception_refunded/2` çağırın. `payment.bank_transfer.*` olayları (`Lunixi.Payment.Events`) ödeme durumunu değiştirmez; teslimatı yalnız doğrulanmış `payment.captured` olayından sonra yapın.
+
+### Kartlar, taksitler ve saklı kartlar
+
+`bin_info/2` 6/8 haneli bir BIN veya kart numarası önekinin (6–19 hane, aksi hâlde yerelde `BIN_OR_PAN`) kart, banka ve taksit uygunluğunu okur. `installment_options/2` taksit tablosunu döndürür; 1'den büyük `installment` ve bir BIN ile `DirectMethodPayment.with_installment/3` için `quoteToken` değerini de döndürür. `enabled_installments` checkout intent'iyle aynı kuralı izler ve artan sırada gönderilir:
+
+```elixir
+alias Lunixi.Payment.{InstallmentOptions, StoreCard}
+
+{:ok, table} =
+  Lunixi.Payments.installment_options(MyApp.Lunixi, %InstallmentOptions{
+    amount: "150000",
+    currency: "TRY",
+    bin_or_pan: "45431100",
+    enabled_installments: [1, 3, 6]
+  })
+
+{:ok, stored} =
+  Lunixi.Payments.store_card(
+    MyApp.Lunixi,
+    %StoreCard{card: card_fields, card_user_key: buyer_card_key, callback_url: callback_url},
+    persisted_key
+  )
+```
+
+`store_card/3` ve `deactivate_stored_card/3` idempotency anahtarı ister; `list_stored_cards/2` ve `get_stored_card/2` alıcının kartlarını okur. Kart numaraları `inspect/1` çıktısında veya bir hatada hiçbir zaman görünmez. `card_taxonomy/1` marka, aile ve banka referans listelerini döndürür.
+
+### Pazaryeri ve analizler
+
+`create_marketplace_intent/3` intent alanlarına ek olarak `sellers` (`%{"subDealerId" => ..., "amountMinor" => "6000"}`) ve isteğe bağlı `multiSellerPolicy` alır. Satıcıların `amountMinor` değerlerinin toplamı `amount` değerine eşit olmalıdır (yerelde `MARKETPLACE_TOTAL`); idempotency anahtarı zorunludur. `failover_recovery_analytics/2` ve `provider_credential_analytics/3` filtrelerini verildiği gibi gönderir (`from`, `to`, `range`, …).
+
+### Ödeme linkleri
+
+`Lunixi.PaymentLinks` linkleri string anahtarlı gövdelerle yönetir (`Lunixi.Payment.PaymentLink.spec_fields/0`); değer kümeleri, küçük birim tutar string'leri, iç içe nesneler ve `checkout.enabledInstallments` her istekten önce denetlenir. `create/3` ve `send/5` idempotency anahtarı ister (8–200 yazdırılabilir karakter); `update/5` linkin güncel `rowVersion` değerini alır ve `usage`, `amountMode` veya `currency` alanını değiştiremez.
+
+```elixir
+{:ok, link} =
+  Lunixi.PaymentLinks.create(
+    MyApp.Lunixi,
+    %{
+      "usage" => "SINGLE_USE",
+      "amountMode" => "FIXED",
+      "currency" => "TRY",
+      "title" => "Invoice 1001",
+      "amountMinor" => "150000"
+    },
+    persisted_key
+  )
+
+{:ok, page} = Lunixi.PaymentLinks.list(MyApp.Lunixi, state: ["ACTIVE", "PAUSED"], limit: 20)
+{:ok, qr} = Lunixi.PaymentLinks.qr(MyApp.Lunixi, link.data["id"], format: "png", size: 512)
+```
+
+Liste sayfalaması `response.page_info` içindedir (`hasMore`, `nextCursor`). `qr/3` görseli `response.bytes` içinde döndürür. Link görseli üç adımda ya da `upload_image/4` ile tek çağrıda yüklenir:
+
+```elixir
+{:ok, image} = Lunixi.PaymentLinks.upload_image(MyApp.Lunixi, "cover.png", "image/png", bytes)
+image.data["assetId"] # use as "imageAssetId"
+```
+
+Görsel PUT isteği, önceden imzalı adresin arkasındaki depolama sunucusuna doğrudan ve yalnız dönen `uploadHeaders` başlıklarıyla gider; erişim token'ını veya istek imzasını asla taşımaz. Başarısız PUT yeniden denenmez; depolama durumunu ve kodunu döndürür (ör. adresin süresi dolduktan sonra `AccessDenied`); `upload_image/4` çağrısını yeniden yapın.
+
+### Fiziki POS
+
+`Lunixi.PhysicalPos` kart terminallerinizde ödeme başlatır; işlemleri, raporları ve gün sonu sonuçlarını okur. `Lunixi.PhysicalPosManagement` mağazaları, kasaları, terminalleri, cihazları ve gün sonu politikalarını yönetir. Gövdeler ve filtreler gateway'in camelCase adlarını kullanır (string veya atom anahtarlar); para küçük birim string'idir, adetler tamsayıdır. Alan ve filtre listeleri kapalıdır (`Lunixi.PhysicalPos.Values`) ve her istekten önce denetlenir. Kart verisi asla gönderilmez: kart cihazda okunur; karta benzeyen bir alan veya kart numarası yerelde `Lunixi.PhysicalPos.CardDataRejectedError` döndürür.
+
+Ödeme yazımı asenkrondur: 202 ödendi değil, kabul edildi demektir. Idempotency anahtarını önce siparişinizle birlikte saklayın; `create_payment/3` ve `create_reversal/4` için zorunludur ve verildiği gibi gönderilir (8–200 yazdırılabilir karakter):
+
+```elixir
+key = Lunixi.PhysicalPos.new_idempotency_key()
+:ok = save_pos_key(order, key)
+
+request = %{
+  "operation" => "SALE",
+  "target" => %{"deviceId" => device_id},
+  "amountMinor" => "4500",
+  "currency" => "TRY",
+  "merchantReference" => order.reference,
+  "allowDuplicateReference" => false
+}
+
+case Lunixi.PhysicalPos.create_payment(MyApp.Lunixi, request, key) do
+  {:ok, %Lunixi.PhysicalPos.PaymentWriteResult{payment: payment, replayed: replayed}} ->
+    {:accepted, payment, replayed}
+
+  {:error, %Lunixi.PhysicalPos.OutcomeUnknownError{}} ->
+    # The payment may exist: call again later with the SAME key and body.
+    :retry_with_same_key
+end
+```
+
+Ödeme yazımları aynı anahtar ve gövdeyle kendi `1 + max_retries` denemelerini yapar. Yanıt gelmemesi, ödeme içermeyen 2xx ya da "başlamadı" demeyen 5xx `OutcomeUnknownError` ile biter; o ödeme için asla yeni anahtar kullanmayın. `RateLimitError` `retry_after` taşır; `VoidAfterSettlementError` ödemenin gün sonuna girdiğini gösterir, bu durumda `REFUND` ile iade edin. Listeler `%Lunixi.PhysicalPos.Page{items, has_more, next_cursor, total_count}` döndürür; `iterate_*` fonksiyonları her sayfayı akış olarak verir. Anahtar gerektiren yönetim yazımları isteğe bağlı anahtar alır (nil ise yeni UUID) ve gönderilen anahtarla `%Lunixi.PhysicalPos.WriteResult{}` döndürür.
+
+`Lunixi.PhysicalPos.parse_webhook_event(raw, headers, secrets: [secret])` önce imzayı doğrular, ardından bir `physical_pos.*` olayını okur (`Lunixi.PhysicalPos.Events`): `category`, `history_seq` (gün sonu olaylarında nil), `original`, `cashier` (kasiyer oturumu yoksa nil) ve `device_sale`.
+
+### Cüzdan, banka bağlantısı, yaptırım ve sigorta
+
+Bu modüller tek bir kalıbı izler. Gövdeler ve filtreler gateway'in camelCase adlarıyla map veya keyword listesidir; para küçük birim string'idir. Cüzdan, yaptırım ve banka transferi / FX çağrılarının her biri tek bir rota tablosundan geçer (`Lunixi.Wallet.Values.routes/0`, `Lunixi.Sanction.Values.routes/0`, `Lunixi.BankConnect.Values.transfer_routes/0`; diğer Lunixi SDK'larıyla aynı tablolar); bu yüzden bilinmeyen alan, eksik alan, kümesi dışındaki değer veya eksik idempotency anahtarı her istekten önce `{:error, %Lunixi.Error{kind: :invalid}}` döndürür. Listeler `%Lunixi.Page{items, has_more, next_cursor, total_count, data}` döndürür; `iterate*` fonksiyonları her sayfayı akış olarak verir.
+
+```elixir
+transfer = %{
+  endUserId: end_user_id,
+  sourceWalletAccountId: account_id,
+  destinationWalletNo: wallet_no,
+  amount: "12550",
+  currency: "TRY"
+}
+
+{:ok, fee} = Lunixi.Wallet.Transfers.quote_w2w(MyApp.Lunixi, transfer)
+transfer = Map.put(transfer, :scheduleVersionId, fee["scheduleVersionId"])
+{:ok, started} = Lunixi.Wallet.Transfers.initiate_w2w(MyApp.Lunixi, transfer, stored_key)
+
+{:ok, _} =
+  Lunixi.Wallet.Transfers.complete_w2w(MyApp.Lunixi, started["operationId"], %{
+    endUserId: end_user_id,
+    integrityHash: started["integrityHash"],
+    nonce: started["nonce"]
+  }, stored_complete_key)
+```
+
+Para hareket ettiren veya kayıt oluşturan cüzdan yazımları sabit bir anahtar ister (1–128 yazdırılabilir karakter). Banka transferleri ve döviz emirleri anahtar vermediğinizde yeni bir UUID v4 gönderir; ağ hatasını veya 5xx yanıtı aynı anahtarla yeniden dener. Süreçler arasında yeniden denemek için kendi ödeme kimliğinizi verin. Sonucu bilinmeyen transfer `outcomeUnknown: true` ile `SUBMITTED` durumunda kalır: onu yeni anahtarla yeniden göndermeyin.
+
+Yaptırım taraması karar değil eşleşme döndürür. `Lunixi.Sanction.clear_screening?/1` yalnız hiçbir şey bulunmadıysa ve kapsam bildirildiği yerde `coverageStatus` değeri `COMPLETE` ise true döner; çalıştırılamayan tarama hata olarak döner, asla boş sonuç olarak dönmez.
+
+Sigorta siparişleri, ödeme onayı, poliçe düzenleme, iptal, prim iadesi ve potansiyel müşteriler anahtar ister (8–200 yazdırılabilir ASCII karakter); teklif sepetini `paymentIntentId` veya `context.items` alanından alır, ikisinden birden değil. `consent_from_quote/2` sipariş onayını, `premium_basket_item/2` primi tahsil eden ödemenin prim satırını kurar. Poliçe dosyaları `Lunixi.Response.bytes` içinde PDF baytları olarak döner; mutabakat dışa aktarımı `%Lunixi.Insurance.ReconciliationExport{truncated, next_cursor, aborted}` değeridir.
+
+Webhook veri okuyucuları `Lunixi.Webhook.verify/3` ile doğrulanmış bir olay alır ve yalnız teslim edilen alanları döndürür: `Lunixi.BankConnect.Events.transaction_received/1`, `Lunixi.BankConnect.TransferEvents.data/1` (`bank_transfer.*`; `payment.bank_transfer.*` ödeme olayları değil), `Lunixi.Insurance.Events.order_data/1` ve `lead_data/1`.
+
+### Abonelik, KYC, kimlik ve pazaryeri
+
+Bu modüllerin her biri tek bir rota tablosunu çağırır (`Lunixi.Subscriptions.Values.routes/0`, `Lunixi.Kyc.Values.routes/0`, `Lunixi.Identity.Values.routes/0`, `Lunixi.Marketplace.Values.routes/0`; diğer Lunixi SDK'larıyla aynı tablolar). Bir rota gövde alanlarını listeler ya da gateway'in doğruladığı serbest bir map alır; filtrelerini ve `Idempotency-Key` kuralını da tanımlar. Bilinmeyen alan veya filtre, eksik alan, kümesi dışındaki değer ya da rotanın almadığı bir anahtar her istekten önce `{:error, %Lunixi.Error{kind: :invalid}}` döndürür (`SUBSCRIPTION_FIELD`, `KYC_FILTER`, `MARKETPLACE_VALUE`, `IDEMPOTENCY_KEY_NOT_ACCEPTED` …). Abonelik ve pazaryeri tutarları gövdelerde, filtrelerde ve yanıtlarda küçük birim string'idir (`"0"` ücretsiz plandır). Listeler `%Lunixi.Page{}` döndürür; abonelik, plan, müşteri, kart, fatura ve denetim kaydı listelerinde `next_cursor` değerini `pageToken` olarak geri gönderin.
+
+```elixir
+{:ok, customer} =
+  Lunixi.Subscriptions.Customers.upsert(MyApp.Lunixi, %{externalId: user.id, email: user.email})
+
+{:ok, subscription} =
+  Lunixi.Subscriptions.create(
+    MyApp.Lunixi,
+    %{customerId: customer["id"], planId: plan_id, paymentCardId: card_id},
+    stored_subscription_key
+  )
+
+Lunixi.Subscriptions.active?(subscription)
+{:ok, _} = Lunixi.Subscriptions.cancel(MyApp.Lunixi, subscription["id"], atPeriodEnd: true)
+```
+
+Abonelik oluşturmak, başlıkta ve gövdede gönderilen sabit bir anahtar ister; plan, müşteri, kart, plan değişikliği ve tahsilat yeniden denemesi yazımları ile KYC oturumları isteğe bağlı anahtar alır (1–255 yazdırılabilir karakter). Kartlar checkout SDK'sının `paymentMethodToken` değeriyle eklenir; kart numarası alanı reddedilir. `Lunixi.Subscriptions.Portal.create_sdk_session/4` tarayıcı portal SDK'sının ihtiyaç duyduğu dört değeri, `Lunixi.Subscriptions.portal_url/2` ise bir linkin barındırılan portal adresini döndürür.
+
+`Lunixi.Kyc.create_session/3` `person` veya `company` (`customerType` ile birlikte `customer` olarak gönderilir) ve `metadata` (`evidenceContextJson` olarak gönderilir) alır; `list_sessions/2` yalnız `limit` ve `cursor` kabul eder. Sonucun belirleyicisi `kyc.*` webhook'udur (`Lunixi.Kyc.Events`); `Lunixi.Kyc.assurance_meets?/2` güvence seviyelerini karşılaştırır. `Lunixi.Identity` bir `traceId` için karar değil, cihaz ve hesap ilişkilendirme sinyalleri döndürür; `Lunixi.Identity.device_shared?/2` birden fazla hesabın kullandığı cihazı işaretler.
+
+```elixir
+sellers = [
+  %{subDealerId: "d_alice", amountMinor: "60000"},
+  %{subDealerId: "d_bob", amountMinor: "40000"}
+]
+
+{:ok, response} =
+  Lunixi.Marketplace.create_checkout_intent(MyApp.Lunixi, intent, sellers, "ALL_OR_NOTHING", stored_key)
+```
+
+Satıcı parçalarının toplamı `amount` değerine eşit olmalıdır (`MARKETPLACE_TOTAL`); parçalar gövdenin içinde değil, argüman olarak verilir. Token içermeyen checkout yanıtı boş sayfa yerine hata döner. `charge_marketplace_card2d/5` ve `charge_marketplace_card3d/5` tam ticari bağlamı ister (`amount`, `currency`, `orderId`, `card`, `buyer`, `billingAddress`, `basketItems`); kart verisi asla loglanmaz ve hatanın parçası olmaz. Bölünmüş checkout idempotency anahtarı ister, kart tahsilatları isteğe bağlı anahtar alır (ödemelerde olduğu gibi boşluksuz 16–128 yazdırılabilir karakter).
+
+### Adres sözlüğü
+
+`Lunixi.Reference.list_provinces/1`, `list_districts/2` (`"01"`–`"81"`) ve `list_neighborhoods/2` `ADDRESS` giriş alanlarının kodlarını döndürür. Boş liste o seviyenin henüz yayımlanmadığını gösterir.
 ## Webhook ve kalıcı tekrar koruması
 
 ```elixir

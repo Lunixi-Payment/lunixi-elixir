@@ -1,0 +1,118 @@
+defmodule Lunixi.Payment.Split do
+  @moduledoc """
+  Split payment leg and list rules.
+
+  A card leg (`paymentMethod` omitted, empty or `CARD`) carries no method block.
+  A non-card leg carries exactly its own block, one of
+  `Lunixi.Payment.Method.split_leg_block_fields/0` (`mobileBilling`, `wallet`,
+  `promissoryNote`), with a `providerCode`; meal card, open banking, shopping
+  loan and bank transfer cannot be legs. A promissory-note leg gives the number
+  of notes with `noteCount`, not a schedule.
+  """
+  alias Lunixi.{Error, Guards}
+  alias Lunixi.Payment.{Method, MethodFields, PromissoryNote}
+
+  @statuses ~w(COMPOSING AUTHORIZING AWAITING_3DS AWAITING_ACTION AWAITING_CREDIT_APPROVAL AWAITING_REPLACEMENT_CARD AUTHORIZED CAPTURING COMPLETED COMPENSATING VOIDED FAILED RECONCILIATION_REQUIRED)
+  @leg_fields ~w(paymentMethod cardToken amount force3D installment installmentQuoteToken mobileBilling wallet promissoryNote)
+  @card_leg_only_fields ~w(cardToken force3D installmentQuoteToken)
+  @list_filters ~w(status currency createdFrom createdTo orderId ownerRef limit after)
+  @iso_8601 ~r/\A\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?)?\z/
+
+  @doc "Split payment statuses (`status`)."
+  @spec statuses() :: [String.t()]
+  def statuses, do: @statuses
+
+  @doc "Fields of one leg."
+  @spec leg_fields() :: [String.t()]
+  def leg_fields, do: @leg_fields
+
+  @doc "Filters of `Lunixi.Payments.list_splits/2`."
+  @spec list_filters() :: [String.t()]
+  def list_filters, do: @list_filters
+
+  @doc false
+  def leg_blocks(leg) do
+    blocks = Method.block_fields()
+    given = Enum.filter(blocks, &(not is_nil(leg[&1])))
+    method = leg["paymentMethod"]
+
+    cond do
+      Enum.any?(given, &(&1 not in Method.split_leg_block_fields())) -> leg_error()
+      method in [nil, "", "CARD"] -> if given == [], do: :ok, else: leg_error()
+      true -> method_leg(leg, method, given)
+    end
+  end
+
+  defp method_leg(leg, method, given) do
+    with {:ok, name} <- Method.block_name(method),
+         true <- name in Method.split_leg_block_fields() and given == [name],
+         false <- Enum.any?(@card_leg_only_fields, &(not is_nil(leg[&1]))),
+         true <- leg["installment"] in [nil, 1],
+         %{"providerCode" => code} = block <- leg[name],
+         true <- MethodFields.provider_code?(code),
+         fields = Map.delete(block, "providerCode"),
+         :ok <- MethodFields.validate(fields),
+         :ok <- promissory_leg(name, fields) do
+      :ok
+    else
+      _ -> leg_error()
+    end
+  end
+
+  defp promissory_leg("promissoryNote", fields) do
+    if is_nil(fields["schedule"]) and
+         match?({:ok, _}, PromissoryNote.note_count(fields["noteCount"])),
+       do: :ok,
+       else: leg_error()
+  end
+
+  defp promissory_leg(_, _), do: :ok
+
+  @doc false
+  def list_query(filters) when is_list(filters) or is_map(filters) do
+    filters
+    |> Enum.map(fn {key, value} -> {to_string(key), value} end)
+    |> Enum.reject(fn {_, value} -> value in [nil, ""] end)
+    |> Enum.reduce_while({:ok, []}, fn {key, value}, {:ok, query} ->
+      case list_filter(key, value) do
+        {:ok, pairs} -> {:cont, {:ok, query ++ pairs}}
+        error -> {:halt, error}
+      end
+    end)
+  rescue
+    _ -> list_error()
+  end
+
+  def list_query(_), do: list_error()
+
+  defp list_filter(key, value) when key in ["status", "currency"] do
+    values = List.wrap(value)
+    check = if key == "status", do: &(&1 in @statuses), else: &Guards.currency?/1
+
+    if length(values) in 1..20 and Enum.all?(values, check),
+      do: {:ok, Enum.map(values, &{key, &1})},
+      else: list_error()
+  end
+
+  defp list_filter(key, value) when key in ["createdFrom", "createdTo"] do
+    if is_binary(value) and Regex.match?(@iso_8601, value),
+      do: {:ok, [{key, value}]},
+      else: list_error()
+  end
+
+  defp list_filter("limit", value) when is_integer(value) and value in 1..100,
+    do: {:ok, [{"limit", Integer.to_string(value)}]}
+
+  defp list_filter(key, value) when key in ["orderId", "ownerRef", "after"] do
+    max = if key == "after", do: 2048, else: 200
+
+    if is_binary(value) and String.trim(value) != "" and String.length(value) <= max,
+      do: {:ok, [{key, value}]},
+      else: list_error()
+  end
+
+  defp list_filter(_, _), do: list_error()
+
+  defp leg_error, do: Error.invalid("SPLIT_LEG_BLOCK")
+  defp list_error, do: Error.invalid("SPLIT_LIST_FILTER")
+end

@@ -7,6 +7,23 @@ defmodule Lunixi.Client do
   use GenServer
   alias Lunixi.{Config, Error, Guards, JSON, Signing, Transport}
   @methods [:get, :post, :put, :patch, :delete]
+  @accepts [
+    "application/json",
+    "application/pdf, application/json",
+    "image/svg+xml, application/json",
+    "image/png, application/json",
+    "text/csv, application/json"
+  ]
+  @payment_links "/api/v1/payments/links"
+  @physical_pos "/api/v1/physical-pos"
+  @wallet "/api/v1/wallet"
+  @long_key_bases ["/api/v1/insurance", "/api/v1/bank-connect"]
+  @route_key_bases [
+    "/api/v1/subscriptions",
+    "/api/panel/v1/subscriptions",
+    "/api/v1/kyc",
+    "/api/v1/marketplace"
+  ]
   @doc "Starts a client with `config: %Lunixi.Config{}` and an optional supervisor name."
   def start_link(opts) do
     with {:ok, config} <- Config.validate(Keyword.get(opts, :config)) do
@@ -18,22 +35,61 @@ defmodule Lunixi.Client do
   def child_spec(opts),
     do: %{id: Keyword.get(opts, :name, make_ref()), start: {__MODULE__, :start_link, [opts]}}
 
+  @doc false
+  # Transport limits without credentials, for requests that must not be signed
+  # (the presigned storage upload of a payment-link image).
+  def settings(client), do: call(client, :settings, 125_000)
+
   @doc "Clears only the matching cached token; key rotation requires a new supervised client."
   def invalidate_token(client), do: call(client, {:invalidate, :all}, 5_000)
-  @doc "Sends a documented merchant API request through shared signing and bounded transport."
-  def request(client, method, path, opts \\ []) do
+
+  @doc """
+  Sends a documented merchant API request through shared signing and bounded transport.
+
+  Options: `:body`, `:query`, `:idempotency_key` and `:accept`
+  (`"application/json"` by default; `"application/pdf, application/json"` for a
+  document download and `"image/svg+xml, application/json"` or
+  `"image/png, application/json"` for an image and `"text/csv, application/json"`
+  for a CSV report, whose 2xx bytes are returned in `Lunixi.Response.bytes`
+  while errors stay JSON).
+  """
+  def request(client, method, path, opts \\ []),
+    do: send_request(client, method, path, opts, false)
+
+  @doc false
+  # Like request/4, but every HTTP answer comes back as `{:ok, %Lunixi.Response{}}`
+  # (non-2xx included) so the caller can read its envelope and headers. An
+  # error after the request was sent (no answer, unreadable answer) is
+  # `{:error, {:no_answer, %Lunixi.Error{}}}`; any other `{:error, %Lunixi.Error{}}`
+  # means nothing was sent. `retry: false` turns off the transient retries.
+  def answer(client, method, path, opts \\ []), do: send_request(client, method, path, opts, true)
+
+  defp send_request(client, method, path, opts, answer) do
     body = Keyword.get(opts, :body)
     key = Keyword.get(opts, :idempotency_key)
     query = Keyword.get(opts, :query, [])
+    accept = Keyword.get(opts, :accept, "application/json")
 
     with :ok <- validate(method, path, body, key),
+         true <- accept in @accepts || Error.invalid("ACCEPT"),
          true <-
            (not Lunixi.Money.fiat_route?(path) or Lunixi.Money.fields?(body)) ||
              Error.invalid("MONEY_STRING"),
          {:ok, encoded} <- encode_body(body),
          {:ok, target} <- target(path, query),
          {:ok, settings} <- call(client, :settings, 125_000) do
-      loop(client, settings, method, target, path, encoded, key, 0, false)
+      request = %{
+        method: method,
+        target: target,
+        path: path,
+        body: encoded,
+        key: key,
+        accept: accept,
+        answer: answer,
+        retry: Keyword.get(opts, :retry, true) != false
+      }
+
+      loop(client, settings, request, 0, false)
     end
   rescue
     _ -> Error.invalid("REQUEST")
@@ -44,7 +100,7 @@ defmodule Lunixi.Client do
       method not in @methods or not Guards.path?(path) ->
         Error.invalid("METHOD_OR_PATH")
 
-      not is_nil(key) and not Guards.key?(key) ->
+      not is_nil(key) and not key?(path, key) ->
         Error.invalid("IDEMPOTENCY_KEY")
 
       method == :get and not is_nil(body) ->
@@ -95,6 +151,24 @@ defmodule Lunixi.Client do
          end), do: Error.invalid("INTEGER_MINOR_AMOUNT"), else: :ok
   end
 
+  defp key?(path, key) do
+    cond do
+      under?(path, @wallet) ->
+        Guards.wallet_key?(key)
+
+      Enum.any?(@route_key_bases, &under?(path, &1)) ->
+        Guards.route_key?(key)
+
+      Enum.any?([@payment_links, @physical_pos | @long_key_bases], &under?(path, &1)) ->
+        Guards.link_key?(key)
+
+      true ->
+        Guards.key?(key)
+    end
+  end
+
+  defp under?(path, base), do: path == base or String.starts_with?(path, base <> "/")
+
   defp financial?(path),
     do:
       path in [
@@ -120,12 +194,23 @@ defmodule Lunixi.Client do
     if byte_size(value) <= 16_384, do: {:ok, value}, else: Error.invalid("QUERY_SIZE")
   end
 
-  defp loop(client, settings, method, target, path, body, key, retries, refreshed) do
+  defp loop(client, settings, request, retries, refreshed) do
+    %{method: method, target: target, path: path, body: body, key: key} = request
     safe = method == :get or not is_nil(key)
+    max_retries = if request.retry, do: settings.max_retries, else: 0
 
     with {:ok, token} <- call(client, :token, settings.timeout + 1_000),
          {:ok, headers} <- call(client, {:sign, method, target, body}, settings.timeout + 1_000) do
-      result = Transport.exchange(settings, method, target, body, headers, token, key)
+      result =
+        Transport.exchange(
+          settings,
+          method,
+          target,
+          body,
+          headers ++ [{"accept", request.accept}],
+          token,
+          key
+        )
 
       cond do
         match?({:ok, %{status: status}} when status in 200..299, result) ->
@@ -136,11 +221,14 @@ defmodule Lunixi.Client do
 
         match?({:ok, %{status: 401}}, result) and safe and not refreshed ->
           call(client, {:invalidate, token}, 5_000)
-          loop(client, settings, method, target, path, body, key, retries, true)
+          loop(client, settings, request, retries, true)
 
-        safe and retries < settings.max_retries and retry?(result) ->
+        safe and retries < max_retries and retry?(result) ->
           Process.sleep(100 * Integer.pow(2, retries))
-          loop(client, settings, method, target, path, body, key, retries + 1, refreshed)
+          loop(client, settings, request, retries + 1, refreshed)
+
+        request.answer ->
+          answered(result)
 
         true ->
           as_result(result)
@@ -170,6 +258,9 @@ defmodule Lunixi.Client do
   end
 
   defp as_result(error), do: error
+
+  defp answered({:ok, _} = result), do: result
+  defp answered({:error, error}), do: {:error, {:no_answer, error}}
 
   defp pending_split?("/api/v1/payments/split", {:ok, %{status: 400, data: data}})
        when is_map(data),
