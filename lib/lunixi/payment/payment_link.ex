@@ -18,7 +18,7 @@ defmodule Lunixi.Payment.PaymentLink do
   @states ~w(ACTIVE PAUSED COMPLETED EXPIRED DEACTIVATED TAKEN_DOWN)
   @attempt_states ~w(OPEN BOUND SUCCEEDED FAILED EXPIRED ABANDONED NEEDS_REVIEW)
   @environments ~w(TEST LIVE)
-  @buyer_field_requirements ~w(HIDDEN OPTIONAL REQUIRED)
+  @buyer_field_requirements ~w(REQUIRED)
   @custom_field_types ~w(TEXT NUMBER EMAIL PHONE DATE SELECT CHECKBOX TCKN VKN)
   @button_labels ~w(PAY DONATE BUY BOOK)
   @delivery_channels ~w(EMAIL SMS)
@@ -46,7 +46,13 @@ defmodule Lunixi.Payment.PaymentLink do
   def attempt_states, do: @attempt_states
   @doc "`TEST` and `LIVE`; the signing key already decides the environment."
   def environments, do: @environments
-  @doc "Requirement of a buyer field: `HIDDEN`, `OPTIONAL` or `REQUIRED`."
+
+  @doc """
+  Requirement of a `buyerFields` entry: `REQUIRED` only. Payment providers
+  require the buyer, the identity number and the billing address, so the link
+  page always asks all five fields; leaving a field out means `REQUIRED`
+  (the gateway answers any other value with 400).
+  """
   def buyer_field_requirements, do: @buyer_field_requirements
   @doc "Types of a custom field the buyer answers (no file uploads)."
   def custom_field_types, do: @custom_field_types

@@ -10,6 +10,7 @@ defmodule Lunixi.Payments do
     MarketplaceIntent,
     Method,
     MethodFields,
+    OrderDetails,
     PromissoryNote,
     Split,
     StoreCard
@@ -17,12 +18,22 @@ defmodule Lunixi.Payments do
 
   @analytics_filter ~r/\A[A-Za-z][A-Za-z0-9_]{0,63}\z/
 
-  @doc "Creates a checkout form intent with a persisted per-attempt idempotency key."
+  @doc """
+  Creates a checkout form intent with a persisted per-attempt idempotency key.
+
+  The order details are required (`Lunixi.Payment.OrderDetails`): `buyer`
+  (`ip` may be left out: the Lunixi form takes it from the buyer's browser),
+  `billing_address` and at least one basket item; `shipping_address` when an
+  item is `PHYSICAL`. A missing field returns code `ORDER_DETAILS_REQUIRED`
+  with the paths in `fields` before any request.
+  """
   def create_intent(client, %Intent{} = intent, key) do
     with :ok <- Intent.validate(intent),
+         body = Intent.to_map(intent),
+         :ok <- OrderDetails.validate(body, checkout_intent: true),
          do:
            Client.request(client, :post, "/api/v1/payments/intents",
-             body: Intent.to_map(intent),
+             body: body,
              idempotency_key: key
            )
   end
@@ -33,10 +44,12 @@ defmodule Lunixi.Payments do
   (`[%{"subDealerId" => ..., "amountMinor" => "6000", "scenario" => ...}]`) and
   an optional `multiSellerPolicy`. The sellers' `amountMinor` values must add
   up to `amount` (`Lunixi.Payment.MarketplaceIntent.validate/1`); the
-  idempotency key is required.
+  idempotency key is required. The order details are required as on
+  `create_intent/3` (`buyer.ip` may be left out; code `ORDER_DETAILS_REQUIRED`).
   """
   def create_marketplace_intent(client, body, key) do
     with {:ok, body} <- MarketplaceIntent.validate(body),
+         :ok <- OrderDetails.validate(body, checkout_intent: true),
          true <- Guards.key?(key) || Error.invalid("IDEMPOTENCY_KEY_REQUIRED"),
          do:
            Client.request(client, :post, "/api/v1/payments/marketplace/intents",
@@ -79,8 +92,10 @@ defmodule Lunixi.Payments do
   @doc """
   Stores a card for a buyer (`POST /api/v1/payments/cards`). `request` is a
   `%Lunixi.Payment.StoreCard{}` or a raw body with only `card`, `cardUserKey`,
-  `callbackUrl` and `currency`. The idempotency key is required: reuse it
-  when retrying. Card fields are never part of an error.
+  `callbackUrl`, `currency`, `buyer` and `billingAddress`. The buyer and the
+  billing address are required (no basket; code `ORDER_DETAILS_REQUIRED`).
+  The idempotency key is required: reuse it when retrying. Card fields are
+  never part of an error.
   """
   def store_card(client, request, key) do
     built =
@@ -197,8 +212,9 @@ defmodule Lunixi.Payments do
   Starts a payment with any method from the merchant server
   (`POST /api/v1/payments/direct/payment`). `request` is a
   `%Lunixi.Payment.DirectMethodPayment{}` or a raw string-keyed body; both are
-  checked with `Lunixi.Payment.DirectMethodPayment.validate/1` before sending.
-  The idempotency key is required: reuse it when retrying the same payment.
+  checked with `Lunixi.Payment.DirectMethodPayment.validate/1` before sending,
+  the order details included (`Lunixi.Payment.OrderDetails`, code
+  `ORDER_DETAILS_REQUIRED`). The idempotency key is required: reuse it when retrying the same payment.
   When the buyer must act, `data.action` says what to do (`Lunixi.Payment.ActionType`).
   """
   def direct_method_payment(client, request, key) do
@@ -350,11 +366,15 @@ defmodule Lunixi.Payments do
   @doc """
   Starts/continues split payment; pending HTTP 400 remains an explicitly unpaid response.
 
+  The body carries only `Lunixi.Payment.Split.fields/0` (code `SPLIT_FIELD`).
   A card leg carries no method block. A non-card leg carries only its own
   `mobileBilling`, `wallet` or `promissoryNote` block with a `providerCode`;
-  other methods cannot be legs (code `SPLIT_LEG_BLOCK`).
+  other methods cannot be legs (code `SPLIT_LEG_BLOCK`). The order details
+  are required: `buyer`, `billingAddress`, `basketItems` (maps or
+  `%Lunixi.Payment.BasketItem{}` structs) and `shippingAddress` for a
+  `PHYSICAL` item (code `ORDER_DETAILS_REQUIRED`).
   """
-  def split(client, body, key) when is_map(body) do
+  def split(client, body, key) when is_map(body) and not is_struct(body) do
     legs = Map.get(body, "legs")
 
     valid =
@@ -362,17 +382,25 @@ defmodule Lunixi.Payments do
         is_binary(body["ownerRef"]) and body["ownerRef"] != "" and is_list(legs) and
         length(legs) in 1..5
 
-    if valid and Enum.all?(legs, &(is_map(&1) and Guards.money?(&1["amount"]))) and
-         Enum.sum(Enum.map(legs, &String.to_integer(&1["amount"]))) ==
-           String.to_integer(body["totalAmount"]) do
-      with :ok <- split_leg_blocks(legs),
-           do:
-             Client.request(client, :post, "/api/v1/payments/split",
-               body: body,
-               idempotency_key: key
-             )
-    else
-      Error.invalid("SPLIT_AMOUNT_OR_LEGS")
+    cond do
+      not Enum.all?(Map.keys(body), &(&1 in Split.fields())) ->
+        Error.invalid("SPLIT_FIELD")
+
+      valid and Enum.all?(legs, &(is_map(&1) and Guards.money?(&1["amount"]))) and
+          Enum.sum(Enum.map(legs, &String.to_integer(&1["amount"]))) ==
+            String.to_integer(body["totalAmount"]) ->
+        body = Split.with_basket_maps(body)
+
+        with :ok <- split_leg_blocks(legs),
+             :ok <- OrderDetails.validate(body),
+             do:
+               Client.request(client, :post, "/api/v1/payments/split",
+                 body: body,
+                 idempotency_key: key
+               )
+
+      true ->
+        Error.invalid("SPLIT_AMOUNT_OR_LEGS")
     end
   end
 

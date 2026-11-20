@@ -18,9 +18,15 @@ defmodule Lunixi.Payment.DirectMethodPayment do
   require one; always `nil` for `BANK_TRANSFER`) and the provider's
   `inputFields` values. Pay by card with `with_card/2`. A raw string-keyed map
   is checked with the same rules by `validate/1`.
+
+  The order details are required (`Lunixi.Payment.OrderDetails`):
+  `with_buyer/2` (with `ip`, the buyer's browser IP), `with_billing_address/2`,
+  `with_basket_items/2` (at least one item) and `with_shipping_address/2` when
+  an item is `PHYSICAL`; a missing field returns code `ORDER_DETAILS_REQUIRED`
+  with the paths in `fields`.
   """
   alias Lunixi.{Error, Guards}
-  alias Lunixi.Payment.{BasketItem, Method, MethodFields, PromissoryNote}
+  alias Lunixi.Payment.{BasketItem, Method, MethodFields, OrderDetails, PromissoryNote}
 
   @derive {Inspect, only: [:payment_method]}
   defstruct payload: %{}, payment_method: nil, block: nil, plan: nil, error: nil
@@ -148,19 +154,19 @@ defmodule Lunixi.Payment.DirectMethodPayment do
   @spec with_payment_group(t(), String.t()) :: t()
   def with_payment_group(request, value), do: text(request, "paymentGroup", value)
 
-  @doc "Buyer as the gateway's string-keyed schema."
+  @doc "Buyer as the gateway's string-keyed schema (required; `Lunixi.Payment.OrderDetails`)."
   @spec with_buyer(t(), map()) :: t()
   def with_buyer(request, value), do: object(request, "buyer", value)
 
-  @doc "Billing address as the gateway's string-keyed schema."
+  @doc "Billing address as the gateway's string-keyed schema (required)."
   @spec with_billing_address(t(), map()) :: t()
   def with_billing_address(request, value), do: object(request, "billingAddress", value)
 
-  @doc "Shipping address as the gateway's string-keyed schema."
+  @doc "Shipping address as the gateway's string-keyed schema; required when a basket item is `PHYSICAL`."
   @spec with_shipping_address(t(), map()) :: t()
   def with_shipping_address(request, value), do: object(request, "shippingAddress", value)
 
-  @doc "Basket items: `%Lunixi.Payment.BasketItem{}` structs or string-keyed maps (required for `SHOPPING_LOAN`, 1–100)."
+  @doc "Basket items (at least one; 1–100 for `SHOPPING_LOAN`): `%Lunixi.Payment.BasketItem{}` structs or string-keyed maps."
   @spec with_basket_items(t(), [BasketItem.t() | map()]) :: t()
   def with_basket_items(request, items) do
     update(request, fn request ->
@@ -200,7 +206,8 @@ defmodule Lunixi.Payment.DirectMethodPayment do
   method's block (`card` for a card) and no other; the block shape of
   `Lunixi.Payment.MethodFields`; a valid promissory-note plan; 1–100 basket
   items for `SHOPPING_LOAN`; no `providerCode` in `bankTransfer`; boolean
-  `preauth` and `force3D`.
+  `preauth` and `force3D`; the order details (`Lunixi.Payment.OrderDetails`,
+  code `ORDER_DETAILS_REQUIRED`).
   """
   @spec validate(term()) :: {:ok, map()} | {:error, Error.t()}
   def validate(body) when is_map(body) and not is_struct(body) do
@@ -214,7 +221,8 @@ defmodule Lunixi.Payment.DirectMethodPayment do
          {:ok, block} <- own_block(method, name, body),
          {:ok, block} <- plan(method, block, body["amount"]),
          :ok <- shopping_loan_basket(method, body["basketItems"]),
-         :ok <- flags(body) do
+         :ok <- flags(body),
+         :ok <- OrderDetails.validate(body) do
       {:ok, body |> Map.put("paymentMethod", method) |> Map.put(name, block)}
     end
   end

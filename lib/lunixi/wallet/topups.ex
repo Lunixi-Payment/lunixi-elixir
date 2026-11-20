@@ -1,17 +1,25 @@
 defmodule Lunixi.Wallet.Topups do
   @moduledoc "Card and agent top-ups (`/api/v1/wallet/topups`, `/api/v1/wallet/agent-topups`)."
+  alias Lunixi.Payment.OrderDetails
   alias Lunixi.Wallet
 
   @doc """
-  Starts a card top-up: `creditWalletAccountId`, `amount`, `currency` and
-  optional `fundingMerchantId`, saved-card fields and `returnUrl`. Render
+  Starts a card top-up: `creditWalletAccountId`, `amount`, `currency`, the
+  card holder's `buyer` (with `ip`, the user's browser IP) and
+  `billingAddress`, and optional `shippingAddress`, `fundingMerchantId`,
+  saved-card fields and `returnUrl`. A missing buyer or billing address field
+  returns code `ORDER_DETAILS_REQUIRED` with the paths in `fields` before any
+  request (`Lunixi.Payment.OrderDetails`; the gateway answers 400
+  `payment.order.field_required` with `details.fields`). Render
   `checkoutFormContent` (or follow `redirectUrl` / `threeDsHtml`); the wallet
   is credited when the payment completes (`wallet.topup.completed`). The key
   is required.
   """
   @spec start_card(Wallet.client(), Wallet.fields(), String.t()) :: Wallet.result()
-  def start_card(client, request, key),
-    do: Wallet.invoke(client, "startCardTopup", body: request, idempotency_key: key)
+  def start_card(client, request, key) do
+    with :ok <- OrderDetails.validate(request, basket: false),
+         do: Wallet.invoke(client, "startCardTopup", body: request, idempotency_key: key)
+  end
 
   @doc "`%{\"operation\", \"history\"}` of a top-up."
   @spec get(Wallet.client(), String.t()) :: Wallet.result()

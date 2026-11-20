@@ -29,7 +29,7 @@ defmodule Lunixi.Marketplace do
 
   alias Lunixi.{Error, Guards, Page, Response, Routes}
   alias Lunixi.Marketplace.Values
-  alias Lunixi.Payment.Intent
+  alias Lunixi.Payment.{Intent, OrderDetails}
 
   @type client :: GenServer.server()
   @type fields :: map() | keyword()
@@ -47,7 +47,9 @@ defmodule Lunixi.Marketplace do
   legs and `multi_seller_policy` (`ALL_OR_NOTHING` by default). An answer
   without a `token` or `checkoutFormContent` (a seller not eligible under
   `ALL_OR_NOTHING`) is `{:error, %Lunixi.Error{kind: :api}}` with the
-  gateway's code instead of an empty checkout page.
+  gateway's code instead of an empty checkout page. The order details are
+  required (`Lunixi.Payment.OrderDetails`; `buyer.ip` may be left out, the
+  Lunixi form takes it from the browser): code `ORDER_DETAILS_REQUIRED`.
   """
   @spec create_checkout_intent(
           client(),
@@ -66,6 +68,7 @@ defmodule Lunixi.Marketplace do
       ) do
     with {:ok, body} <- intent_body(request),
          {:ok, body} <- Routes.checked(fn -> split_body(body, sellers, multi_seller_policy) end),
+         :ok <- OrderDetails.validate(body, checkout_intent: true),
          {:ok, response} <- call(client, "createCheckoutIntent", body: body, idempotency_key: key) do
       checkout_page(response)
     end
@@ -75,12 +78,15 @@ defmodule Lunixi.Marketplace do
   Direct split card charge from a raw body (`amount`, `currency`, `orderId`,
   `card`, `buyer`, `billingAddress`, `basketItems`, `sellers`,
   `multiSellerPolicy`, optional `preauth` …): `POST /payments/marketplace/3d`
-  when `three_ds` is true, `/2d` otherwise. Prefer `charge_marketplace_card2d/5`
-  and `charge_marketplace_card3d/5`, which check the body and the legs.
+  when `three_ds` is true, `/2d` otherwise. The order details are required
+  (`Lunixi.Payment.OrderDetails`, `buyer.ip` included): code
+  `ORDER_DETAILS_REQUIRED`. Prefer `charge_marketplace_card2d/5` and
+  `charge_marketplace_card3d/5`, which check the body and the legs.
   """
   @spec charge_marketplace_card(client(), fields(), boolean(), String.t() | nil) :: response()
   def charge_marketplace_card(client, payload, three_ds \\ false, key \\ nil) do
-    with {:ok, body} <- Routes.checked(fn -> charge_amount!(request_map(payload)) end) do
+    with {:ok, body} <- Routes.checked(fn -> charge_amount!(request_map(payload)) end),
+         :ok <- OrderDetails.validate(body) do
       route = if three_ds == true, do: "chargeMarketplaceCard3d", else: "chargeMarketplaceCard2d"
       call(client, route, body: body, idempotency_key: key)
     end
@@ -287,11 +293,12 @@ defmodule Lunixi.Marketplace do
   defp charge_body(request, sellers, policy) do
     body = request_map(request)
 
-    if Enum.any?(Values.charge_required_fields(), &(body[&1] in [nil, ""])),
-      do: Routes.fail!("MARKETPLACE_REQUIRED")
-
-    if not (is_list(body["basketItems"]) and body["basketItems"] != []),
-      do: Routes.fail!("MARKETPLACE_REQUIRED")
+    # The order details are checked with their paths (`OrderDetails`).
+    if Enum.any?(
+         Values.charge_required_fields() -- OrderDetails.required_fields(),
+         &(body[&1] in [nil, ""])
+       ),
+       do: Routes.fail!("MARKETPLACE_REQUIRED")
 
     split_body(body, sellers, policy)
   end

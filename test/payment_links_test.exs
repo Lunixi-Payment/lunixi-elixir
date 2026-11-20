@@ -84,7 +84,7 @@ defmodule Lunixi.PaymentLinksTest do
              ~w(OPEN BOUND SUCCEEDED FAILED EXPIRED ABANDONED NEEDS_REVIEW)
 
     assert PaymentLink.environments() == ~w(TEST LIVE)
-    assert PaymentLink.buyer_field_requirements() == ~w(HIDDEN OPTIONAL REQUIRED)
+    assert PaymentLink.buyer_field_requirements() == ~w(REQUIRED)
 
     assert PaymentLink.custom_field_types() ==
              ~w(TEXT NUMBER EMAIL PHONE DATE SELECT CHECKBOX TCKN VKN)
@@ -156,6 +156,8 @@ defmodule Lunixi.PaymentLinksTest do
       {fixed_link(%{"amountMinor" => "1500.00"}), "PAYMENT_LINK_AMOUNT"},
       {fixed_link(%{"suggestedAmountsMinor" => ["100", 200]}), "PAYMENT_LINK_AMOUNT"},
       {fixed_link(%{"buyerFields" => %{"email" => "MAYBE"}}), "PAYMENT_LINK_OBJECT_FIELD"},
+      {fixed_link(%{"buyerFields" => %{"email" => "OPTIONAL"}}), "PAYMENT_LINK_OBJECT_FIELD"},
+      {fixed_link(%{"buyerFields" => %{"phone" => "HIDDEN"}}), "PAYMENT_LINK_OBJECT_FIELD"},
       {fixed_link(%{"recipient" => %{"fax" => "1"}}), "PAYMENT_LINK_OBJECT_FIELD"},
       {fixed_link(%{"metadata" => %{"n" => 1}}), "PAYMENT_LINK_OBJECT_FIELD"},
       {fixed_link(%{"imageAssetId" => "not-a-uuid"}), "IMAGE_ASSET_ID"},

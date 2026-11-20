@@ -68,11 +68,15 @@ defmodule Lunixi.Subscriptions.Values do
     "plans.translations" => route.("GET", "#{subs}/plans/:planId/translations", %{}),
     "plans.upsertTranslation" =>
       route.("PATCH", "#{subs}/plans/:planId/translations/:locale", %{free: true}),
+    # Renewals take the buyer from this record: the identity and billing
+    # details are required (400 `subscription.customer.field_required`).
     "customers.upsert" =>
       route.("PUT", "#{subs}/customers", %{
         idempotency_key: "optional",
-        required: ~w(externalId),
-        optional: ~w(email name phone locale metadata)
+        required:
+          ~w(externalId name surname email gsmNumber identityNumber billingAddress billingCity billingCountry billingZipCode),
+        optional:
+          ~w(billingContactName shippingContactName shippingAddress shippingCity shippingCountry shippingZipCode)
       }),
     "customers.get" => route.("GET", "#{subs}/customers/:customerId", %{}),
     "customers.getByExternalId" =>
@@ -187,6 +191,20 @@ defmodule Lunixi.Subscriptions.Values do
   """
   @spec collection_methods() :: [String.t()]
   def collection_methods, do: ~w(AUTO_CHARGE SEND_INVOICE MANUAL)
+
+  @doc """
+  Error codes of `Lunixi.Subscriptions.Customers.upsert/3`, a missing or
+  invalid customer field (`details.field`, `details.reason`,
+  `details.fields`, the paths also in `Lunixi.Error.fields`):
+  `:field_required` (`subscription.customer.field_required`) and
+  `:field_invalid` (`subscription.customer.field_invalid`).
+  """
+  @spec customer_error_codes() :: %{atom() => String.t()}
+  def customer_error_codes,
+    do: %{
+      field_required: "subscription.customer.field_required",
+      field_invalid: "subscription.customer.field_invalid"
+    }
 
   @doc "`billing.frequency` of a plan."
   @spec billing_frequencies() :: [String.t()]

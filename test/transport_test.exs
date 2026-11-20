@@ -283,12 +283,12 @@ defmodule Lunixi.TransportTest do
     assert {:ok, response} =
              Payments.split(
                third,
-               %{
+               Map.merge(Lunixi.Test.OrderFixture.details("100"), %{
                  "totalAmount" => "100",
                  "currency" => "TRY",
                  "ownerRef" => "owner",
                  "legs" => [%{"amount" => "100"}]
-               },
+               }),
                "attempt-0000000001"
              )
 

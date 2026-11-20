@@ -2,7 +2,8 @@ defmodule Lunixi.WalletTest do
   use ExUnit.Case, async: false
   @moduletag capture_log: true
   alias Lunixi.{Client, Error, Page, Response, TestTLS, Wallet}
-  alias Lunixi.Wallet.{BulkPayouts, Corporate, EndUsers, Fees, Operations, Qr, Transfers}
+  alias Lunixi.Test.OrderFixture
+  alias Lunixi.Wallet.{BulkPayouts, Corporate, EndUsers, Fees, Operations, Qr, Topups, Transfers}
 
   @key "wallet-key-0001"
   @op "5f0c2b1e-1111-4222-8333-444455556666"
@@ -179,5 +180,37 @@ defmodule Lunixi.WalletTest do
     assert request.headers["accept"] == "image/svg+xml, application/json"
     assert {:error, %Error{code: "QR_FORMAT"}} = Qr.image(client, "qr1", format: "gif")
     assert {:error, %Error{code: "QR_SCALE"}} = Qr.image(client, "qr1", scale: 21)
+  end
+
+  test "a card top-up requires the buyer and the billing address, the shipping address is optional" do
+    client = start_client(fn _ -> {200, ~s({"data":{"operationId":"op1"}})} end)
+    request = %{creditWalletAccountId: "wa1", amount: "5000", currency: "TRY"}
+
+    assert {:error, %Error{code: "ORDER_DETAILS_REQUIRED", fields: ["buyer", "billingAddress"]}} =
+             Topups.start_card(client, request, @key)
+
+    assert {:error, %Error{code: "ORDER_DETAILS_REQUIRED", fields: ["buyer.ip"]}} =
+             Topups.start_card(
+               client,
+               Map.merge(request, %{
+                 buyer: Map.delete(OrderFixture.buyer(), "ip"),
+                 billingAddress: OrderFixture.address()
+               }),
+               @key
+             )
+
+    refute_received {:request, _}
+
+    full =
+      Map.merge(request, %{
+        buyer: OrderFixture.buyer(),
+        billingAddress: OrderFixture.address(),
+        shippingAddress: OrderFixture.address()
+      })
+
+    assert {:ok, _} = Topups.start_card(client, full, @key)
+    request_sent = sent()
+    assert request_sent.path == "/api/v1/wallet/topups/card"
+    assert Jason.decode!(request_sent.body)["buyer"]["ip"] == "198.51.100.7"
   end
 end

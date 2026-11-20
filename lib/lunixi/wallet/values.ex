@@ -242,9 +242,10 @@ defmodule Lunixi.Wallet.Values do
       method: "POST",
       path: "/api/v1/wallet/topups/card",
       idempotency_key: true,
-      required: ~w(creditWalletAccountId amount currency),
+      # The payment provider requires the buyer and the billing address.
+      required: ~w(creditWalletAccountId amount currency buyer billingAddress),
       optional:
-        ~w(fundingMerchantId savedCardUserKey savedCardToken savedConsumerToken savedPublicCardStorageToken returnUrl)
+        ~w(fundingMerchantId savedCardUserKey savedCardToken savedConsumerToken savedPublicCardStorageToken returnUrl shippingAddress)
     },
     "getTopup" => %{
       method: "GET",

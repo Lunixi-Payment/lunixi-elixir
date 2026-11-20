@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.0 — 2026-11-20
+
+- **Breaking — order details required.** Every payment endpoint requires the buyer, the billing address and at least one basket item; a `PHYSICAL` item also requires the shipping address (payment providers do not start a payment without them). `Lunixi.Payments.create_intent/3`, `create_marketplace_intent/3`, `direct_method_payment/3`, `split/3`, `Lunixi.Marketplace.create_checkout_intent/5`, `charge_marketplace_card/4`, `charge_marketplace_card2d/5` / `charge_marketplace_card3d/5` and `store_card/3` (buyer and billing address only) return `{:error, %Lunixi.Error{kind: :invalid, code: "ORDER_DETAILS_REQUIRED", fields: paths}}` naming the missing paths before sending; on the checkout intents `buyer.ip` may be left out (the Lunixi form takes it from the browser). New module `Lunixi.Payment.OrderDetails`: `required_fields/0`, `buyer_required_fields/0`, `checkout_intent_buyer_optional_fields/0`, `address_required_fields/0`, `basket_item_required_fields/0`, `error_codes/0` (`payment.order.field_required`, `payment.order.field_invalid`), `reasons/0`, `missing/2`, `validate/2`.
+- `Lunixi.Error` gains `fields`: the missing paths of a local order details check, or the gateway's `details.fields` of a `payment.order.*` / `subscription.customer.*` answer.
+- `%Lunixi.Payment.StoreCard{}` gains `buyer` and `billing_address`; a raw stored-card body accepts `buyer` and `billingAddress`.
+- Split payment bodies take `buyer`, `billingAddress`, `shippingAddress` and `basketItems` (maps or `%Lunixi.Payment.BasketItem{}` structs); `Lunixi.Payment.Split.fields/0` lists the body fields and another field returns `SPLIT_FIELD`.
+- Wallet card top-up (`Lunixi.Wallet.Topups.start_card/3`): `buyer` and `billingAddress` are required (`ORDER_DETAILS_REQUIRED` before sending), `shippingAddress` optional; the gateway answers a missing field with 400 `payment.order.field_required` and `details.fields`.
+- **Breaking — subscription customers.** `Lunixi.Subscriptions.Customers.upsert/3` requires `name`, `surname`, `email`, `gsmNumber`, `identityNumber`, `billingAddress`, `billingCity`, `billingCountry`, `billingZipCode` (renewals take the buyer from this record; `billingContactName` and the shipping fields are optional); `phone`, `locale` and `metadata` were never accepted by the gateway and are removed from the route. New `Lunixi.Subscriptions.Values.customer_error_codes/0` (`subscription.customer.field_required`, `subscription.customer.field_invalid`).
+- **Breaking — payment link buyer fields.** `Lunixi.Payment.PaymentLink.buyer_field_requirements/0` is `["REQUIRED"]` only: the link page always asks all five buyer fields (the gateway answers `HIDDEN` / `OPTIONAL` with 400).
+- The README, the Turkish README and `examples/checkout.exs` send the order details with the intent.
+
 ## 1.3.0 — 2026-11-15
 
 - Payment method values: `Lunixi.Payment.Method` (method codes, `QR` → `QR_CODE`, block names, `block_fields/0`, `direct_payment_fields/0`, `card_only_fields/0`, `confirm_fields/0`, `split_leg_block_fields/0`, `shopping_loan_max_basket_items/0`), `Lunixi.Payment.ActionType`, `Lunixi.Payment.ProviderSelection` and `Lunixi.Payment.ProviderSelectionMode`.

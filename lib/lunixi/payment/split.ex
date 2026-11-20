@@ -10,9 +10,10 @@ defmodule Lunixi.Payment.Split do
   of notes with `noteCount`, not a schedule.
   """
   alias Lunixi.{Error, Guards}
-  alias Lunixi.Payment.{Method, MethodFields, PromissoryNote}
+  alias Lunixi.Payment.{BasketItem, Method, MethodFields, PromissoryNote}
 
   @statuses ~w(COMPOSING AUTHORIZING AWAITING_3DS AWAITING_ACTION AWAITING_CREDIT_APPROVAL AWAITING_REPLACEMENT_CARD AUTHORIZED CAPTURING COMPLETED COMPENSATING VOIDED FAILED RECONCILIATION_REQUIRED)
+  @fields ~w(totalAmount currency ownerRef legs orderId ownerScope callbackUrl buyer billingAddress shippingAddress basketItems)
   @leg_fields ~w(paymentMethod cardToken amount force3D installment installmentQuoteToken mobileBilling wallet promissoryNote)
   @card_leg_only_fields ~w(cardToken force3D installmentQuoteToken)
   @list_filters ~w(status currency createdFrom createdTo orderId ownerRef limit after)
@@ -22,6 +23,14 @@ defmodule Lunixi.Payment.Split do
   @spec statuses() :: [String.t()]
   def statuses, do: @statuses
 
+  @doc """
+  Body fields of `Lunixi.Payments.split/3`. The order details (`buyer`,
+  `billingAddress`, `basketItems`, `shippingAddress` for a `PHYSICAL` item)
+  are required (`Lunixi.Payment.OrderDetails`).
+  """
+  @spec fields() :: [String.t()]
+  def fields, do: @fields
+
   @doc "Fields of one leg."
   @spec leg_fields() :: [String.t()]
   def leg_fields, do: @leg_fields
@@ -29,6 +38,16 @@ defmodule Lunixi.Payment.Split do
   @doc "Filters of `Lunixi.Payments.list_splits/2`."
   @spec list_filters() :: [String.t()]
   def list_filters, do: @list_filters
+
+  @doc false
+  # `%Lunixi.Payment.BasketItem{}` entries as their string-keyed wire form.
+  def with_basket_maps(%{"basketItems" => items} = body) when is_list(items),
+    do: %{body | "basketItems" => Enum.map(items, &basket_map/1)}
+
+  def with_basket_maps(body), do: body
+
+  defp basket_map(%BasketItem{} = item), do: BasketItem.to_map(item)
+  defp basket_map(item), do: item
 
   @doc false
   def leg_blocks(leg) do

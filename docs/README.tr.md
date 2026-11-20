@@ -42,6 +42,20 @@ HTTPS ve sertifika/host doğrulaması zorunludur. Yönlendirmeler ve Req tekrarl
 intent = %Lunixi.Payment.Intent{
   amount: "10050", currency: "TRY", order_id: "ORD-1001",
   callback_url: "https://merchant.example/payment/return",
+  # Her ödemenin zorunlu sipariş bilgileri (checkout'unuzdan alın, yer tutucu kullanmayın).
+  # Intent'te alıcı IP'si isteğe bağlıdır: Lunixi formu tarayıcıdan alır.
+  buyer: %{
+    "name" => "Ada", "surname" => "Yılmaz", "identityNumber" => "11111111111",
+    "email" => "ada@example.com", "gsmNumber" => "+905350000000",
+    "city" => "Istanbul", "country" => "Turkey", "zipCode" => "34000"
+  },
+  billing_address: %{
+    "contactName" => "Ada Yılmaz", "address" => "Örnek Sok. No: 1",
+    "city" => "Istanbul", "country" => "Turkey", "zipCode" => "34000"
+  },
+  basket_items: [
+    %Lunixi.Payment.BasketItem{id: "line-1", name: "Hediye kartı", category1: "Dijital", item_type: "VIRTUAL", price: "10050"}
+  ],
   enabled_installments: [1, 2, 3] # isteğe bağlı: en fazla 3 taksit
 }
 {:ok, response} = Lunixi.Payments.create_intent(MyApp.Lunixi,intent,kayitli_deneme_anahtari)
@@ -49,6 +63,8 @@ intent = %Lunixi.Payment.Intent{
 ```
 
 Sipariş toplamını sunucudan okuyun; anahtarı çağrıdan önce kaydedin. Token/HTML yalnız ilgili siparişin yetkili müşterisine `Cache-Control: no-store` ile döner. Yardımcı yalnız `https://cdn.lunixi.com/lunixi-checkout.min.js` dosyasını yükler; mevcut formu açar ve token JSON'unu HTML bağlamı için kaçırır. Ham kart toplamaz. Tutarlar kanonik alt birim string değeridir; `"10050"` = 100,50 TRY. Sepet `price` kalem toplamıdır, toplam intent `amount` ile eşleşir. Kaldırılmış kök tutar alanları reddedilir; taksit/vade farkını form yönetir. `enabled_installments` bu ödeme için formun sunacağı taksit sayılarını yalnızca daraltır (`[1]` = yalnız tek çekim); form, panel ayarlarınızın, kartın ve platform üst sınırının da izin verdiği sayıları gösterir, `nil` kısıt yok demektir. Sayılar 1–36 arası tamsayı, tekrarsız olmalı ve 1'i içermelidir; aksi hâlde `create_intent` istek göndermeden `{:error, %Lunixi.Error{code: "ENABLED_INSTALLMENTS"}}` döner. Liste `enabledInstallments` olarak artan sırada gönderilir. İsteğe bağlı `BasketItem.product_category` (`productCategory` olarak gönderilir) Lunixi ürün kategorisidir; yasal taksit sınırı olan ödeme yöntemleri (ör. alışveriş kredisi) ve diğer platform özellikleri tarafından kullanılır. `Lunixi.Payment.ProductCategory.all/0` bu sürümün bildiği kodları listeler. `nil` alanı göndermez ve mevcut davranışı korur; bilinmeyen kod API tarafından HTTP 400 ile reddedilir. Sözlük yalnız sona ekleme ile büyür; alan bu yüzden string'dir. `preauth`/`force_3d` açık false değerini korur.
+
+Her ödeme gövdesi sipariş bilgilerini taşır (`Lunixi.Payment.OrderDetails`): `buyer` (`name`, `surname`, `identityNumber` — T.C. kimlik veya pasaport numarası, `email` — ASCII, `gsmNumber`, `city`, `country`, `zipCode`, `ip` — alıcının tarayıcı IP'si), `billingAddress` (`contactName`, `address`, `city`, `country`, `zipCode`) ve en az bir sepet kalemi (`id`, `name`, `category1`, `itemType`, `price`; fiyatların toplamı tutara eşittir); `PHYSICAL` kalem ayrıca `shippingAddress` ister. `Intent` ve pazaryeri intent'lerinde `ip` verilmeyebilir: Lunixi formu alıcının tarayıcısından alır. `create_intent`, `create_marketplace_intent`, `direct_method_payment`, `split`, `Lunixi.Marketplace` checkout intent'leri ve kart tahsilatları, `store_card` (yalnız alıcı ve fatura adresi) ve cüzdana kartla yükleme, istek göndermeden eksik yolları adlandıran `{:error, %Lunixi.Error{kind: :invalid, code: "ORDER_DETAILS_REQUIRED", fields: yollar}}` döner (`buyer.email`, `basketItems.0.category1`, `shippingAddress` …); `Lunixi.Payment.OrderDetails.missing/2` aynı listeyi verir. Gateway eksik alanı 400 `payment.order.field_required`, geçersiz alanı `payment.order.field_invalid` ile yanıtlar (`OrderDetails.error_codes/0`, `OrderDetails.reasons/0`); hatalı yollar `Lunixi.Error.fields` içindedir.
 
 Finansal mutasyonlar 16–128 boşluksuz yazdırılabilir ASCII anahtar ister. Tekrarda anahtar/gövde değişmez, nonce yenilenir. Anahtarsız mutasyon kör tekrarlanmaz. Token, tarayıcı dönüşü, HTTP 200 veya `AUTHORIZED` tahsilat değildir. Merchant/sipariş/ödeme kimliği, beklenen tutar/para birimi ve nihai tahsilat/uzlaştırma durumu eşleşmeden teslimat yapmayın. Belirsiz sonucu yeni denemeden önce uzlaştırın.
 
@@ -82,13 +98,13 @@ Finansal mutasyonlar 16–128 boşluksuz yazdırılabilir ASCII anahtar ister. T
 
 Diğer belgelenmiş üye işyeri API'lerine aynı imzalı taşıma ile `Lunixi.request` üzerinden erişebilirsiniz. Zarf, `data`, `page_info` ve ikili `bytes` korunur.
 
-Parçalı ödeme tamsayı toplam/parça tutarlarını, 1–5 parçayı ve tam dengeyi denetler. Kart parçası yöntem bloğu taşımaz; kart dışı parça yalnız kendi `mobileBilling`, `wallet` veya `promissoryNote` bloğunu bir `providerCode` ile taşır (senet parçası `noteCount` kullanır); yemek kartı, açık bankacılık, alışveriş kredisi ve Para Transferi parça olamaz (`SPLIT_LEG_BLOCK`). Yönteme özgü diğer şema doğrulaması gateway'de kalır. `list_splits/2`; `status` ve `currency` (tek değer veya liste), `createdFrom`, `createdTo`, `orderId`, `ownerRef`, `limit` (1–100) ve `after` alır. Bekleyen parçalı ödeme durumunda HTTP 400 içeren yanıt dönebilir; ödeme tamamlanmış sayılmaz. Telafi, kısmi iade ve mutabakat gerektiren durumları açıkça ele alın.
+Parçalı ödeme tamsayı toplam/parça tutarlarını, 1–5 parçayı ve tam dengeyi denetler; gövde yalnız `Lunixi.Payment.Split.fields/0` alanlarını taşır (`SPLIT_FIELD`), sipariş bilgileri (`buyer`, `billingAddress`, `basketItems`, `PHYSICAL` kalem için `shippingAddress`) bunlara dahildir ve zorunludur. Kart parçası yöntem bloğu taşımaz; kart dışı parça yalnız kendi `mobileBilling`, `wallet` veya `promissoryNote` bloğunu bir `providerCode` ile taşır (senet parçası `noteCount` kullanır); yemek kartı, açık bankacılık, alışveriş kredisi ve Para Transferi parça olamaz (`SPLIT_LEG_BLOCK`). Yönteme özgü diğer şema doğrulaması gateway'de kalır. `list_splits/2`; `status` ve `currency` (tek değer veya liste), `createdFrom`, `createdTo`, `orderId`, `ownerRef`, `limit` (1–100) ve `after` alır. Bekleyen parçalı ödeme durumunda HTTP 400 içeren yanıt dönebilir; ödeme tamamlanmış sayılmaz. Telafi, kısmi iade ve mutabakat gerektiren durumları açıkça ele alın.
 
 ### Ödeme yöntemleri
 
 `list_payment_methods/2` (`methods/2` ile aynı) hesaba açık yöntemleri listeler; her yöntem `blockName`, `providerSelection`, `providerSelectionMode` ve `inputFields` alanlarıyla sağlayıcıları taşır. Sağlayıcı kodunu her zaman bu listeden okuyun. `QR`, `QR_CODE` olarak gönderilir; büyük harfli yöntem kodu olmayan değer yerelde `PAYMENT_METHOD` hatasıyla döner.
 
-`direct_method_payment/3` herhangi bir yöntemle ödemeyi sunucunuzdan başlatır. Gövdeyi `Lunixi.Payment.DirectMethodPayment` ile kurun (ya da aynı kurallarla denetlenen string anahtarlı ham map verin). Idempotency anahtarı zorunludur. Yalnız seçilen yöntemin bloğu gönderilir; kart alanları (`card`, `installment`, `installmentQuoteToken`, `force3D`) yalnız `CARD` yöntemine aittir; blok alanları `Lunixi.Payment.MethodFields` biçim sınırlarını izler; alışveriş kredisi 1–100 sepet kalemi ister.
+`direct_method_payment/3` herhangi bir yöntemle ödemeyi sunucunuzdan başlatır. Gövdeyi `Lunixi.Payment.DirectMethodPayment` ile kurun (ya da aynı kurallarla denetlenen string anahtarlı ham map verin). Idempotency anahtarı zorunludur. Yalnız seçilen yöntemin bloğu gönderilir; kart alanları (`card`, `installment`, `installmentQuoteToken`, `force3D`) yalnız `CARD` yöntemine aittir; blok alanları `Lunixi.Payment.MethodFields` biçim sınırlarını izler; alışveriş kredisi 1–100 sepet kalemi ister. Sipariş bilgileri zorunludur (`with_buyer/2`, `with_billing_address/2`, `with_basket_items/2`, `PHYSICAL` kalem için `with_shipping_address/2`).
 
 ```elixir
 alias Lunixi.Payment.{DirectMethodPayment, Method}
@@ -139,12 +155,18 @@ alias Lunixi.Payment.{InstallmentOptions, StoreCard}
 {:ok, stored} =
   Lunixi.Payments.store_card(
     MyApp.Lunixi,
-    %StoreCard{card: card_fields, card_user_key: buyer_card_key, callback_url: callback_url},
+    %StoreCard{
+      card: card_fields,
+      card_user_key: buyer_card_key,
+      callback_url: callback_url,
+      buyer: buyer,
+      billing_address: billing_address
+    },
     persisted_key
   )
 ```
 
-`store_card/3` ve `deactivate_stored_card/3` idempotency anahtarı ister; `list_stored_cards/2` ve `get_stored_card/2` alıcının kartlarını okur. Kart numaraları `inspect/1` çıktısında veya bir hatada hiçbir zaman görünmez. `card_taxonomy/1` marka, aile ve banka referans listelerini döndürür.
+`store_card/3` kart sahibinin alıcı ve fatura adresi bilgisini ister (sepet yok); `store_card/3` ve `deactivate_stored_card/3` idempotency anahtarı ister; `list_stored_cards/2` ve `get_stored_card/2` alıcının kartlarını okur. Kart numaraları `inspect/1` çıktısında veya bir hatada hiçbir zaman görünmez. `card_taxonomy/1` marka, aile ve banka referans listelerini döndürür.
 
 ### Pazaryeri ve analizler
 
@@ -152,7 +174,7 @@ alias Lunixi.Payment.{InstallmentOptions, StoreCard}
 
 ### Ödeme linkleri
 
-`Lunixi.PaymentLinks` linkleri string anahtarlı gövdelerle yönetir (`Lunixi.Payment.PaymentLink.spec_fields/0`); değer kümeleri, küçük birim tutar string'leri, iç içe nesneler ve `checkout.enabledInstallments` her istekten önce denetlenir. `create/3` ve `send/5` idempotency anahtarı ister (8–200 yazdırılabilir karakter); `update/5` linkin güncel `rowVersion` değerini alır ve `usage`, `amountMode` veya `currency` alanını değiştiremez.
+`Lunixi.PaymentLinks` linkleri string anahtarlı gövdelerle yönetir (`Lunixi.Payment.PaymentLink.spec_fields/0`); değer kümeleri, küçük birim tutar string'leri, iç içe nesneler ve `checkout.enabledInstallments` her istekten önce denetlenir. `create/3` ve `send/5` idempotency anahtarı ister (8–200 yazdırılabilir karakter); `update/5` linkin güncel `rowVersion` değerini alır ve `usage`, `amountMode` veya `currency` alanını değiştiremez. `buyerFields` değerleri yalnız `REQUIRED` olabilir (`PaymentLink.buyer_field_requirements/0`): ödeme sağlayıcıları istediği için link sayfası beş alıcı alanının tamamını sorar.
 
 ```elixir
 {:ok, link} =
@@ -252,8 +274,20 @@ Webhook veri okuyucuları `Lunixi.Webhook.verify/3` ile doğrulanmış bir olay 
 Bu modüllerin her biri tek bir rota tablosunu çağırır (`Lunixi.Subscriptions.Values.routes/0`, `Lunixi.Kyc.Values.routes/0`, `Lunixi.Identity.Values.routes/0`, `Lunixi.Marketplace.Values.routes/0`; diğer Lunixi SDK'larıyla aynı tablolar). Bir rota gövde alanlarını listeler ya da gateway'in doğruladığı serbest bir map alır; filtrelerini ve `Idempotency-Key` kuralını da tanımlar. Bilinmeyen alan veya filtre, eksik alan, kümesi dışındaki değer ya da rotanın almadığı bir anahtar her istekten önce `{:error, %Lunixi.Error{kind: :invalid}}` döndürür (`SUBSCRIPTION_FIELD`, `KYC_FILTER`, `MARKETPLACE_VALUE`, `IDEMPOTENCY_KEY_NOT_ACCEPTED` …). Abonelik ve pazaryeri tutarları gövdelerde, filtrelerde ve yanıtlarda küçük birim string'idir (`"0"` ücretsiz plandır). Listeler `%Lunixi.Page{}` döndürür; abonelik, plan, müşteri, kart, fatura ve denetim kaydı listelerinde `next_cursor` değerini `pageToken` olarak geri gönderin.
 
 ```elixir
+# Yenilemeler alıcıyı bu kayıttan alır: kimlik ve fatura bilgileri zorunludur.
 {:ok, customer} =
-  Lunixi.Subscriptions.Customers.upsert(MyApp.Lunixi, %{externalId: user.id, email: user.email})
+  Lunixi.Subscriptions.Customers.upsert(MyApp.Lunixi, %{
+    externalId: user.id,
+    name: user.first_name,
+    surname: user.last_name,
+    email: user.email,
+    gsmNumber: user.phone,
+    identityNumber: user.identity_number,
+    billingAddress: user.billing.address,
+    billingCity: user.billing.city,
+    billingCountry: user.billing.country,
+    billingZipCode: user.billing.zip_code
+  })
 
 {:ok, subscription} =
   Lunixi.Subscriptions.create(
@@ -266,7 +300,7 @@ Lunixi.Subscriptions.active?(subscription)
 {:ok, _} = Lunixi.Subscriptions.cancel(MyApp.Lunixi, subscription["id"], atPeriodEnd: true)
 ```
 
-Abonelik oluşturmak, başlıkta ve gövdede gönderilen sabit bir anahtar ister; plan, müşteri, kart, plan değişikliği ve tahsilat yeniden denemesi yazımları ile KYC oturumları isteğe bağlı anahtar alır (1–255 yazdırılabilir karakter). Kartlar checkout SDK'sının `paymentMethodToken` değeriyle eklenir; kart numarası alanı reddedilir. `Lunixi.Subscriptions.Portal.create_sdk_session/4` tarayıcı portal SDK'sının ihtiyaç duyduğu dört değeri, `Lunixi.Subscriptions.portal_url/2` ise bir linkin barındırılan portal adresini döndürür.
+`Customers.upsert/3` `name`, `surname`, `email`, `gsmNumber`, `identityNumber`, `billingAddress`, `billingCity`, `billingCountry` ve `billingZipCode` ister (`billingContactName` ve teslimat alanları isteğe bağlıdır; `phone`, `locale` ve `metadata` kabul edilmez); gateway eksik veya geçersiz alanı `Lunixi.Subscriptions.Values.customer_error_codes/0` ile yanıtlar. Abonelik oluşturmak, başlıkta ve gövdede gönderilen sabit bir anahtar ister; plan, müşteri, kart, plan değişikliği ve tahsilat yeniden denemesi yazımları ile KYC oturumları isteğe bağlı anahtar alır (1–255 yazdırılabilir karakter). Kartlar checkout SDK'sının `paymentMethodToken` değeriyle eklenir; kart numarası alanı reddedilir. `Lunixi.Subscriptions.Portal.create_sdk_session/4` tarayıcı portal SDK'sının ihtiyaç duyduğu dört değeri, `Lunixi.Subscriptions.portal_url/2` ise bir linkin barındırılan portal adresini döndürür.
 
 `Lunixi.Kyc.create_session/3` `person` veya `company` (`customerType` ile birlikte `customer` olarak gönderilir) ve `metadata` (`evidenceContextJson` olarak gönderilir) alır; `list_sessions/2` yalnız `limit` ve `cursor` kabul eder. Sonucun belirleyicisi `kyc.*` webhook'udur (`Lunixi.Kyc.Events`); `Lunixi.Kyc.assurance_meets?/2` güvence seviyelerini karşılaştırır. `Lunixi.Identity` bir `traceId` için karar değil, cihaz ve hesap ilişkilendirme sinyalleri döndürür; `Lunixi.Identity.device_shared?/2` birden fazla hesabın kullandığı cihazı işaretler.
 
@@ -280,7 +314,7 @@ sellers = [
   Lunixi.Marketplace.create_checkout_intent(MyApp.Lunixi, intent, sellers, "ALL_OR_NOTHING", stored_key)
 ```
 
-Satıcı parçalarının toplamı `amount` değerine eşit olmalıdır (`MARKETPLACE_TOTAL`); parçalar gövdenin içinde değil, argüman olarak verilir. Token içermeyen checkout yanıtı boş sayfa yerine hata döner. `charge_marketplace_card2d/5` ve `charge_marketplace_card3d/5` tam ticari bağlamı ister (`amount`, `currency`, `orderId`, `card`, `buyer`, `billingAddress`, `basketItems`); kart verisi asla loglanmaz ve hatanın parçası olmaz. Bölünmüş checkout idempotency anahtarı ister, kart tahsilatları isteğe bağlı anahtar alır (ödemelerde olduğu gibi boşluksuz 16–128 yazdırılabilir karakter).
+Satıcı parçalarının toplamı `amount` değerine eşit olmalıdır (`MARKETPLACE_TOTAL`); parçalar gövdenin içinde değil, argüman olarak verilir. Token içermeyen checkout yanıtı boş sayfa yerine hata döner. `charge_marketplace_card2d/5` ve `charge_marketplace_card3d/5` tam ticari bağlamı ister (`amount`, `currency`, `orderId`, `card`, `ip` ile `buyer`, `billingAddress`, `basketItems`, `PHYSICAL` kalem için `shippingAddress`; eksik sipariş alanları yollarıyla `ORDER_DETAILS_REQUIRED` döner); kart verisi asla loglanmaz ve hatanın parçası olmaz. Bölünmüş checkout idempotency anahtarı ister, kart tahsilatları isteğe bağlı anahtar alır (ödemelerde olduğu gibi boşluksuz 16–128 yazdırılabilir karakter).
 
 ### Adres sözlüğü
 

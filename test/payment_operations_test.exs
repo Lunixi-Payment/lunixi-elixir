@@ -3,6 +3,7 @@ defmodule Lunixi.PaymentOperationsTest do
   @moduletag capture_log: true
   alias Lunixi.{Client, Error, Fraud, Payments, TestTLS}
   alias Lunixi.Payment.{InstallmentOptions, StoreCard}
+  alias Lunixi.Test.OrderFixture
 
   @key "attempt-0000000001"
   @pan "4543110000000000"
@@ -59,16 +60,16 @@ defmodule Lunixi.PaymentOperationsTest do
   defp invalid(code), do: {:error, %Error{kind: :invalid, code: code}}
 
   defp marketplace(sellers, extra \\ %{}) do
-    Map.merge(
-      %{
-        "amount" => "10000",
-        "currency" => "TRY",
-        "orderId" => "order-2001",
-        "callbackUrl" => "https://shop.example/callback",
-        "sellers" => sellers
-      },
-      extra
-    )
+    "10000"
+    |> OrderFixture.details()
+    |> Map.merge(%{
+      "amount" => "10000",
+      "currency" => "TRY",
+      "orderId" => "order-2001",
+      "callbackUrl" => "https://shop.example/callback",
+      "sellers" => sellers
+    })
+    |> Map.merge(extra)
   end
 
   test "bin info, installment options and card taxonomy go signed" do
@@ -148,7 +149,9 @@ defmodule Lunixi.PaymentOperationsTest do
     request = %StoreCard{
       card: card,
       card_user_key: "cuk_1",
-      callback_url: "https://shop.example/cards"
+      callback_url: "https://shop.example/cards",
+      buyer: OrderFixture.buyer(),
+      billing_address: OrderFixture.address()
     }
 
     refute inspect(request) =~ @pan
@@ -162,7 +165,9 @@ defmodule Lunixi.PaymentOperationsTest do
     assert Jason.decode!(store.body) == %{
              "card" => card,
              "cardUserKey" => "cuk_1",
-             "callbackUrl" => "https://shop.example/cards"
+             "callbackUrl" => "https://shop.example/cards",
+             "buyer" => OrderFixture.buyer(),
+             "billingAddress" => OrderFixture.address()
            }
 
     assert_signed(store)
@@ -187,6 +192,18 @@ defmodule Lunixi.PaymentOperationsTest do
 
     assert Payments.store_card(client, %{"card" => card, "cvv" => "123"}, @key) ==
              invalid("STORE_CARD")
+
+    assert {:error, %Error{code: "ORDER_DETAILS_REQUIRED", fields: ["buyer", "billingAddress"]}} =
+             Payments.store_card(client, %{request | buyer: nil, billing_address: nil}, @key)
+
+    assert {:error, %Error{code: "ORDER_DETAILS_REQUIRED", fields: ["buyer.ip"]} = error} =
+             Payments.store_card(
+               client,
+               %{request | buyer: Map.delete(OrderFixture.buyer(), "ip")},
+               @key
+             )
+
+    refute inspect(error) =~ @pan
 
     assert Payments.deactivate_stored_card(client, "sct_1", nil) ==
              invalid("IDEMPOTENCY_KEY_REQUIRED")
@@ -245,6 +262,17 @@ defmodule Lunixi.PaymentOperationsTest do
 
     assert Payments.create_marketplace_intent(client, marketplace(sellers), nil) ==
              invalid("IDEMPOTENCY_KEY_REQUIRED")
+
+    no_ip = put_in(marketplace(sellers), ["buyer"], Map.delete(OrderFixture.buyer(), "ip"))
+    assert {:ok, _} = Payments.create_marketplace_intent(client, no_ip, @key)
+    assert_receive {:request, _}
+
+    assert {:error, %Error{code: "ORDER_DETAILS_REQUIRED", fields: ["billingAddress"]}} =
+             Payments.create_marketplace_intent(
+               client,
+               Map.delete(marketplace(sellers), "billingAddress"),
+               @key
+             )
 
     refute_received {:request, _}
   end

@@ -14,6 +14,8 @@ defmodule Lunixi.PaymentMethodsTest do
     ProviderSelectionMode
   }
 
+  alias Lunixi.Test.OrderFixture
+
   @key "attempt-0000000001"
   @exception_id "3f2b8c1e-9d4a-4c6b-8e2f-1a2b3c4d5e6f"
 
@@ -71,15 +73,22 @@ defmodule Lunixi.PaymentMethodsTest do
   defp invalid(code), do: {:error, %Error{kind: :invalid, code: code}}
 
   defp base(method, extra) do
-    Map.merge(
-      %{
-        "paymentMethod" => method,
-        "amount" => "10000",
-        "currency" => "TRY",
-        "orderId" => "order-1001"
-      },
-      extra
-    )
+    OrderFixture.details("10000")
+    |> Map.merge(%{
+      "paymentMethod" => method,
+      "amount" => "10000",
+      "currency" => "TRY",
+      "orderId" => "order-1001"
+    })
+    |> Map.merge(extra)
+  end
+
+  # A builder with the order details every direct payment requires.
+  defp new_request do
+    DirectMethodPayment.new("10000", "TRY", "order-1001")
+    |> DirectMethodPayment.with_buyer(OrderFixture.buyer())
+    |> DirectMethodPayment.with_billing_address(OrderFixture.address())
+    |> DirectMethodPayment.with_basket_items(OrderFixture.basket("10000"))
   end
 
   defp schedule(rows),
@@ -158,7 +167,7 @@ defmodule Lunixi.PaymentMethodsTest do
       start_client(fn _ -> {202, ~s({"data":{"paymentId":"pay_1","status":"PENDING"}})} end)
 
     request =
-      DirectMethodPayment.new("10000", "TRY", "order-1001")
+      new_request()
       |> DirectMethodPayment.with_method_fields(Method.bank_transfer(), nil, %{
         "bankCode" => "0062"
       })
@@ -171,16 +180,17 @@ defmodule Lunixi.PaymentMethodsTest do
     assert sent.headers["idempotency-key"] == @key
     assert_signed(sent)
 
-    assert Jason.decode!(sent.body) == %{
-             "paymentMethod" => "BANK_TRANSFER",
-             "amount" => "10000",
-             "currency" => "TRY",
-             "orderId" => "order-1001",
-             "bankTransfer" => %{"bankCode" => "0062"}
-           }
+    assert Jason.decode!(sent.body) ==
+             Map.merge(OrderFixture.details("10000"), %{
+               "paymentMethod" => "BANK_TRANSFER",
+               "amount" => "10000",
+               "currency" => "TRY",
+               "orderId" => "order-1001",
+               "bankTransfer" => %{"bankCode" => "0062"}
+             })
 
     other_banks =
-      DirectMethodPayment.new("10000", "TRY", "order-1001")
+      new_request()
       |> DirectMethodPayment.with_method_fields("BANK_TRANSFER", nil, %{
         "bankCode" => BankTransfer.other_banks_code()
       })
@@ -191,7 +201,7 @@ defmodule Lunixi.PaymentMethodsTest do
 
   test "bank transfer refuses a provider code in the builder and in a raw body" do
     request =
-      DirectMethodPayment.new("10000", "TRY", "order-1001")
+      new_request()
       |> DirectMethodPayment.with_method_fields("BANK_TRANSFER", "provider_a", %{
         "bankCode" => "0062"
       })
@@ -204,7 +214,7 @@ defmodule Lunixi.PaymentMethodsTest do
     assert DirectMethodPayment.validate(raw) == invalid("BANK_TRANSFER_PROVIDER_CODE")
 
     in_fields =
-      DirectMethodPayment.new("10000", "TRY", "order-1001")
+      new_request()
       |> DirectMethodPayment.with_method_fields("BANK_TRANSFER", nil, %{"providerCode" => "p"})
 
     assert DirectMethodPayment.to_map(in_fields) == invalid("METHOD_FIELDS")
@@ -240,7 +250,7 @@ defmodule Lunixi.PaymentMethodsTest do
     assert Payments.direct_method_payment(client, ok, nil) == invalid("IDEMPOTENCY_KEY_REQUIRED")
 
     card =
-      DirectMethodPayment.new("10000", "TRY", "order-1001")
+      new_request()
       |> DirectMethodPayment.with_card(%{"cardUserKey" => "cuk", "cardToken" => "ct"})
       |> DirectMethodPayment.with_force_3d(true)
 
@@ -248,13 +258,13 @@ defmodule Lunixi.PaymentMethodsTest do
              DirectMethodPayment.to_map(card)
 
     non_card =
-      DirectMethodPayment.new("10000", "TRY", "order-1001")
+      new_request()
       |> DirectMethodPayment.with_installment(3, "quote")
       |> DirectMethodPayment.with_method_fields("WALLET", "provider_a")
 
     assert DirectMethodPayment.to_map(non_card) == invalid("CARD_ONLY_FIELD")
 
-    assert DirectMethodPayment.new("10000", "TRY", "order-1001")
+    assert new_request()
            |> DirectMethodPayment.with_method_fields("CARD", nil, %{})
            |> DirectMethodPayment.to_map() == invalid("USE_WITH_CARD")
 
@@ -264,9 +274,72 @@ defmodule Lunixi.PaymentMethodsTest do
     refute_received {:request, _}
   end
 
+  test "a direct payment and a split without the order details fail with the paths" do
+    client = start_client()
+    ok = base("WALLET", %{"wallet" => %{"providerCode" => "provider_a"}})
+
+    physical = [
+      %{
+        "id" => "SKU-2",
+        "name" => "Lamp",
+        "category1" => "Home",
+        "itemType" => "PHYSICAL",
+        "price" => "10000"
+      }
+    ]
+
+    cases = [
+      {Map.delete(ok, "buyer"), ["buyer"]},
+      {Map.put(ok, "buyer", Map.delete(OrderFixture.buyer(), "ip")), ["buyer.ip"]},
+      {put_in(ok, ["billingAddress", "city"], " "), ["billingAddress.city"]},
+      {Map.put(ok, "basketItems", []), ["basketItems"]},
+      {Map.put(ok, "basketItems", physical), ["shippingAddress"]},
+      {Map.put(ok, "basketItems", [Map.delete(hd(physical), "category1")]),
+       ["basketItems.0.category1", "shippingAddress"]}
+    ]
+
+    for {body, paths} <- cases do
+      assert {:error, %Error{kind: :invalid, code: "ORDER_DETAILS_REQUIRED", fields: ^paths}} =
+               Payments.direct_method_payment(client, body, @key)
+    end
+
+    assert {:error, %Error{code: "ORDER_DETAILS_REQUIRED", fields: ["buyer", "billingAddress"]}} =
+             DirectMethodPayment.new("10000", "TRY", "order-1001")
+             |> DirectMethodPayment.with_method_fields("WALLET", "provider_a")
+             |> DirectMethodPayment.with_basket_items(OrderFixture.basket("10000"))
+             |> DirectMethodPayment.to_map()
+
+    split = %{
+      "totalAmount" => "100",
+      "currency" => "TRY",
+      "ownerRef" => "owner",
+      "legs" => [%{"amount" => "100", "cardToken" => "ct_1"}]
+    }
+
+    assert {:error,
+            %Error{
+              code: "ORDER_DETAILS_REQUIRED",
+              fields: ["buyer", "billingAddress", "basketItems"]
+            }} = Payments.split(client, split, @key)
+
+    assert Payments.split(client, Map.put(split, "note", "x"), @key) == invalid("SPLIT_FIELD")
+    refute_received {:request, _}
+  end
+
+  test "split body fields include the order details" do
+    assert Lunixi.Payment.Split.fields() ==
+             ~w(totalAmount currency ownerRef legs orderId ownerScope callbackUrl buyer billingAddress shippingAddress basketItems)
+  end
+
   test "shopping loan needs 1 to 100 basket items" do
     item = fn n ->
-      %{"id" => "sku-#{n}", "name" => "Item", "itemType" => "PHYSICAL", "price" => "100"}
+      %{
+        "id" => "sku-#{n}",
+        "name" => "Item",
+        "category1" => "Goods",
+        "itemType" => "VIRTUAL",
+        "price" => "100"
+      }
     end
 
     loan = fn items ->
@@ -314,7 +387,7 @@ defmodule Lunixi.PaymentMethodsTest do
              DirectMethodPayment.validate(note_body(Map.put(provider, "noteCount", 3)))
 
     built =
-      DirectMethodPayment.new("10000", "TRY", "order-1001")
+      new_request()
       |> DirectMethodPayment.with_method_fields("PROMISSORY_NOTE", "provider_a", %{
         "debtorName" => "Ada"
       })
@@ -332,7 +405,7 @@ defmodule Lunixi.PaymentMethodsTest do
               })}
 
     counted =
-      DirectMethodPayment.new("10000", "TRY", "order-1001")
+      new_request()
       |> DirectMethodPayment.with_method_fields("PROMISSORY_NOTE", "provider_a")
       |> DirectMethodPayment.with_promissory_note_count(4)
 
@@ -340,7 +413,7 @@ defmodule Lunixi.PaymentMethodsTest do
              DirectMethodPayment.to_map(counted)
 
     twice =
-      DirectMethodPayment.new("10000", "TRY", "order-1001")
+      new_request()
       |> DirectMethodPayment.with_method_fields("PROMISSORY_NOTE", "provider_a", %{
         "noteCount" => "2"
       })
@@ -349,7 +422,7 @@ defmodule Lunixi.PaymentMethodsTest do
     assert DirectMethodPayment.to_map(twice) == invalid("PROMISSORY_NOTE_PLAN")
 
     in_fields =
-      DirectMethodPayment.new("10000", "TRY", "order-1001")
+      new_request()
       |> DirectMethodPayment.with_method_fields("PROMISSORY_NOTE", "provider_a", %{
         "schedule" => valid
       })
@@ -357,7 +430,7 @@ defmodule Lunixi.PaymentMethodsTest do
     assert DirectMethodPayment.to_map(in_fields) == invalid("PROMISSORY_NOTE_PLAN")
 
     other_method =
-      DirectMethodPayment.new("10000", "TRY", "order-1001")
+      new_request()
       |> DirectMethodPayment.with_method_fields("WALLET", "provider_a")
       |> DirectMethodPayment.with_promissory_note_count(2)
 
@@ -382,7 +455,7 @@ defmodule Lunixi.PaymentMethodsTest do
         ] do
       assert DirectMethodPayment.validate(wallet(fields)) == invalid("METHOD_FIELDS")
 
-      assert DirectMethodPayment.new("10000", "TRY", "order-1001")
+      assert new_request()
              |> DirectMethodPayment.with_method_fields("WALLET", "provider_a", fields)
              |> DirectMethodPayment.to_map() == invalid("METHOD_FIELDS")
     end
@@ -588,7 +661,12 @@ defmodule Lunixi.PaymentMethodsTest do
     client = start_client(fn _ -> {200, ~s({"data":{"status":"COMPLETED"}})} end)
 
     split = fn legs ->
-      %{"totalAmount" => "300", "currency" => "TRY", "ownerRef" => "owner", "legs" => legs}
+      Map.merge(OrderFixture.details("300"), %{
+        "totalAmount" => "300",
+        "currency" => "TRY",
+        "ownerRef" => "owner",
+        "legs" => legs
+      })
     end
 
     card = %{"amount" => "100", "cardToken" => "ct_1"}

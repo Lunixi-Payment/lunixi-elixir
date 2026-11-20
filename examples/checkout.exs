@@ -19,8 +19,33 @@ intent = %Intent{
   currency: "TRY",
   order_id: System.fetch_env!("LUNIXI_ORDER_ID"),
   callback_url: "https://merchant.example/payment/return",
+  # Order details every payment requires; take them from your checkout, never a placeholder.
+  # The buyer IP is optional on an intent: the Lunixi form takes it from the browser.
+  buyer: %{
+    "name" => "Ada",
+    "surname" => "Yilmaz",
+    "identityNumber" => "11111111111",
+    "email" => "ada@example.com",
+    "gsmNumber" => "+905350000000",
+    "city" => "Istanbul",
+    "country" => "Turkey",
+    "zipCode" => "34000"
+  },
+  billing_address: %{
+    "contactName" => "Ada Yilmaz",
+    "address" => "Example Street 1",
+    "city" => "Istanbul",
+    "country" => "Turkey",
+    "zipCode" => "34000"
+  },
   basket_items: [
-    %BasketItem{id: "line-1", name: "Example product", item_type: "PHYSICAL", price: "10050"}
+    %BasketItem{
+      id: "line-1",
+      name: "Example service",
+      category1: "Services",
+      item_type: "VIRTUAL",
+      price: "10050"
+    }
   ]
 }
 

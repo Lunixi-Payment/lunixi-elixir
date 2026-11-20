@@ -3,6 +3,7 @@ defmodule Lunixi.MarketplaceTest do
   @moduletag capture_log: true
   alias Lunixi.{Client, Error, Marketplace, Page, Response, TestTLS}
   alias Lunixi.Payment.Intent
+  alias Lunixi.Test.OrderFixture
 
   @key "mp-idempotency-key-0001"
   @pan "5400000000000004"
@@ -37,12 +38,16 @@ defmodule Lunixi.MarketplaceTest do
     ]
 
   defp intent(amount \\ "100000"),
-    do: %Intent{
-      amount: amount,
-      currency: "TRY",
-      order_id: "WC-7",
-      callback_url: "https://shop.example/return"
-    }
+    do:
+      struct!(
+        Intent,
+        [
+          amount: amount,
+          currency: "TRY",
+          order_id: "WC-7",
+          callback_url: "https://shop.example/return"
+        ] ++ OrderFixture.intent_fields(amount)
+      )
 
   defp charge_request(amount \\ "100000"),
     do: %{
@@ -56,10 +61,17 @@ defmodule Lunixi.MarketplaceTest do
         "expireYear" => "28",
         "cvcNumber" => "123"
       },
-      "buyer" => %{"name" => "Ada", "surname" => "Yilmaz"},
-      "billingAddress" => %{"city" => "Istanbul"},
+      "buyer" => OrderFixture.buyer(),
+      "billingAddress" => OrderFixture.address(),
+      "shippingAddress" => OrderFixture.address(),
       "basketItems" => [
-        %{"id" => "SKU-1", "price" => amount, "name" => "Demo", "itemType" => "PHYSICAL"}
+        %{
+          "id" => "SKU-1",
+          "price" => amount,
+          "name" => "Demo",
+          "category1" => "Goods",
+          "itemType" => "PHYSICAL"
+        }
       ]
     }
 
@@ -81,6 +93,25 @@ defmodule Lunixi.MarketplaceTest do
     assert body["multiSellerPolicy"] == "ALL_OR_NOTHING"
     assert Enum.at(body["sellers"], 0) == %{"subDealerId" => "d_alice", "amountMinor" => "60000"}
     assert Enum.at(body["sellers"], 1)["scenario"] == %{"type" => "DYNAMIC_RATE"}
+    assert body["buyer"]["email"] == "ada@example.com"
+    assert hd(body["basketItems"])["category1"] == "Digital"
+  end
+
+  test "a checkout intent without the order details is refused with the paths" do
+    client = start_client(fn _ -> {200, ~s({"success":true,"token":"t"})} end)
+    bare = %{intent("1000") | buyer: nil, basket_items: []}
+
+    assert {:error, %Error{kind: :invalid, code: "ORDER_DETAILS_REQUIRED", fields: fields}} =
+             Marketplace.create_checkout_intent(
+               client,
+               bare,
+               [%{subDealerId: "d_1", amountMinor: "1000"}],
+               "ALL_OR_NOTHING",
+               @key
+             )
+
+    assert fields == ["buyer", "basketItems"]
+    refute_received {:request, _}
   end
 
   test "an intent answer without a token is an error" do
@@ -189,16 +220,31 @@ defmodule Lunixi.MarketplaceTest do
        fn ->
          Marketplace.charge_marketplace_card2d(
            client,
+           Map.delete(charge_request(), "orderId"),
+           legs()
+         )
+       end},
+      {"ORDER_DETAILS_REQUIRED",
+       fn ->
+         Marketplace.charge_marketplace_card2d(
+           client,
            Map.delete(charge_request(), "buyer"),
            legs()
          )
        end},
-      {"MARKETPLACE_REQUIRED",
+      {"ORDER_DETAILS_REQUIRED",
        fn ->
          Marketplace.charge_marketplace_card2d(
            client,
            %{charge_request() | "basketItems" => []},
            legs()
+         )
+       end},
+      {"ORDER_DETAILS_REQUIRED",
+       fn ->
+         Marketplace.charge_marketplace_card(
+           client,
+           Map.delete(charge_request(), "shippingAddress")
          )
        end},
       {"REMOVED_PAYMENT_FIELD",

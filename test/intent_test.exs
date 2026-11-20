@@ -63,4 +63,20 @@ defmodule Lunixi.Payment.IntentTest do
     assert hd(codes) == "MOBILE_PHONE"
     assert List.last(codes) == "OTHER"
   end
+
+  test "create_intent requires the order details before any request; buyer ip is optional" do
+    bare = intent(nil)
+
+    assert {:error,
+            %Lunixi.Error{
+              kind: :invalid,
+              code: "ORDER_DETAILS_REQUIRED",
+              fields: ["buyer", "billingAddress", "basketItems"]
+            }} = Lunixi.Payments.create_intent(:no_client, bare, "attempt-0000000001")
+
+    complete = struct!(bare, Lunixi.Test.OrderFixture.intent_fields("10050"))
+    refute Map.has_key?(complete.buyer, "ip")
+    assert Lunixi.Payment.OrderDetails.missing(complete, checkout_intent: true) == []
+    assert Lunixi.Payment.OrderDetails.missing(complete) == ["buyer.ip"]
+  end
 end

@@ -72,8 +72,19 @@ intent = %Intent{
   currency: "TRY",
   order_id: "ORD-1001",
   callback_url: "https://merchant.example/payment/return",
+  # Order details every payment requires (take them from your checkout, never a placeholder).
+  # The buyer IP is optional on an intent: the Lunixi form takes it from the browser.
+  buyer: %{
+    "name" => "Ada", "surname" => "Yilmaz", "identityNumber" => "11111111111",
+    "email" => "ada@example.com", "gsmNumber" => "+905350000000",
+    "city" => "Istanbul", "country" => "Turkey", "zipCode" => "34000"
+  },
+  billing_address: %{
+    "contactName" => "Ada Yilmaz", "address" => "Example Street 1",
+    "city" => "Istanbul", "country" => "Turkey", "zipCode" => "34000"
+  },
   basket_items: [
-    %BasketItem{id: "line-1", name: "Example product", item_type: "PHYSICAL", price: "10050"}
+    %BasketItem{id: "line-1", name: "Gift card", category1: "Digital", item_type: "VIRTUAL", price: "10050"}
   ],
   # Optional: the form offers at most 3 installments for this order.
   enabled_installments: [1, 2, 3]
@@ -88,6 +99,8 @@ end
 Authenticate the order's customer before returning the HTML/token and send `Cache-Control: no-store`. `CheckoutHTML` loads only `https://cdn.lunixi.com/lunixi-checkout.min.js`, mounts the existing Lunixi form, HTML-escapes token JSON and validates an optional CSP nonce. Serve the fragment within your merchant page; never construct custom script URLs or echo arbitrary returned HTML. The form handles enabled card/alternative methods. No default sample collects PAN/CVV.
 
 Money is positive canonical minor-unit strings up to `9223372036854775807`: `10050` = 100.50 TRY. Basket `price` is the line total and must sum to intent `amount`. Removed root fields `price`, `paidPrice`, `autoCapture` fail locally, including through generic requests. Installment selection and fees belong to the form; `enabled_installments` only narrows the installment counts the form offers for this payment (`[1]` = single payment only). The form shows only the counts your panel settings, the card and the platform maximum also allow; `nil` means no restriction. Counts are integers 1–36, distinct and include 1, otherwise `create_intent` returns `{:error, %Lunixi.Error{code: "ENABLED_INSTALLMENTS"}}` before any request; the list is sent as `enabledInstallments` in ascending order. Buyer/address and documented insurance basket details are passed as public string-keyed gateway schemas. Optional `BasketItem.product_category` (sent as `productCategory`) is the Lunixi product category, used by payment methods with legal installment limits (e.g. shopping loan) and other platform features; `Lunixi.Payment.ProductCategory.all/0` lists the codes known to this version. `nil` omits the field and keeps today's behaviour; an unknown code is rejected by the API with HTTP 400. The dictionary only grows, so the field stays a string. `preauth`/`force_3d` preserve explicit boolean false. Method restrictions only narrow methods already enabled in the Lunixi panel.
+
+Every payment body carries the order details (`Lunixi.Payment.OrderDetails`): `buyer` (`name`, `surname`, `identityNumber` — Turkish ID or passport number, `email` — ASCII, `gsmNumber`, `city`, `country`, `zipCode`, `ip` — the buyer's browser IP), `billingAddress` (`contactName`, `address`, `city`, `country`, `zipCode`) and at least one basket item (`id`, `name`, `category1`, `itemType`, `price`; the prices add up to the amount); a `PHYSICAL` item also needs `shippingAddress`. On `Intent` and the marketplace intents `ip` may be left out: the Lunixi form takes it from the buyer's browser. `create_intent`, `create_marketplace_intent`, `direct_method_payment`, `split`, `Lunixi.Marketplace` checkout intents and card charges, `store_card` (buyer and billing address only) and the wallet card top-up return `{:error, %Lunixi.Error{kind: :invalid, code: "ORDER_DETAILS_REQUIRED", fields: paths}}` naming the missing paths (`buyer.email`, `basketItems.0.category1`, `shippingAddress` …) before sending; `Lunixi.Payment.OrderDetails.missing/2` returns the same list. The gateway answers a missing field with 400 `payment.order.field_required` and an invalid one with `payment.order.field_invalid` (`OrderDetails.error_codes/0`, `OrderDetails.reasons/0`); the failing paths are in `Lunixi.Error.fields`.
 
 A token, browser completion, HTTP success or `AUTHORIZED` status is **not proof of capture**. Fulfill only after authenticating the gateway result and matching stored merchant/order/payment ID, expected amount/currency and final capture/reconciliation state. Handle refund, void and dispute transitions separately.
 
@@ -129,13 +142,13 @@ Lunixi.Payments.refund_remaining(MyApp.Lunixi, payment_id, "Customer return", pe
 # Explicit nil amounts are invalid. void releases an authorization.
 ```
 
-Split validates integer total/leg amounts, 1–5 legs and exact balance. A card leg carries no method block; a non-card leg carries only its own `mobileBilling`, `wallet` or `promissoryNote` block with a `providerCode` (a promissory-note leg uses `noteCount`); meal card, open banking, shopping loan and bank transfer cannot be legs (`SPLIT_LEG_BLOCK`). Other method-specific schema validation stays in the gateway. `list_splits/2` takes `status` and `currency` (a value or a list), `createdFrom`, `createdTo`, `orderId`, `ownerRef`, `limit` (1–100) and `after`. Pending split states can return a response with HTTP 400 and must remain unpaid. Compensation, partial refunds and reconciliation-required states need explicit handling.
+Split validates integer total/leg amounts, 1–5 legs and exact balance; the body carries only `Lunixi.Payment.Split.fields/0` (`SPLIT_FIELD`), the order details (`buyer`, `billingAddress`, `basketItems`, `shippingAddress` for a `PHYSICAL` item) included and required. A card leg carries no method block; a non-card leg carries only its own `mobileBilling`, `wallet` or `promissoryNote` block with a `providerCode` (a promissory-note leg uses `noteCount`); meal card, open banking, shopping loan and bank transfer cannot be legs (`SPLIT_LEG_BLOCK`). Other method-specific schema validation stays in the gateway. `list_splits/2` takes `status` and `currency` (a value or a list), `createdFrom`, `createdTo`, `orderId`, `ownerRef`, `limit` (1–100) and `after`. Pending split states can return a response with HTTP 400 and must remain unpaid. Compensation, partial refunds and reconciliation-required states need explicit handling.
 
 ### Payment methods
 
 `list_payment_methods/2` (same as `methods/2`) lists the methods open for the account, each with its `blockName`, `providerSelection`, `providerSelectionMode` and providers with their `inputFields`. Always read the provider code from this list. `QR` is sent as `QR_CODE`; a value that is not an upper-case method code fails locally with `PAYMENT_METHOD`.
 
-`direct_method_payment/3` starts a payment with any method from your server. Build the body with `Lunixi.Payment.DirectMethodPayment` (or pass a raw string-keyed map, checked with the same rules). The idempotency key is required. Only the chosen method's block is sent; card fields (`card`, `installment`, `installmentQuoteToken`, `force3D`) belong to `CARD` only; block fields follow the shape limits of `Lunixi.Payment.MethodFields`; a shopping loan needs 1–100 basket items.
+`direct_method_payment/3` starts a payment with any method from your server. Build the body with `Lunixi.Payment.DirectMethodPayment` (or pass a raw string-keyed map, checked with the same rules). The idempotency key is required. Only the chosen method's block is sent; card fields (`card`, `installment`, `installmentQuoteToken`, `force3D`) belong to `CARD` only; block fields follow the shape limits of `Lunixi.Payment.MethodFields`; a shopping loan needs 1–100 basket items. The order details are required (`with_buyer/2`, `with_billing_address/2`, `with_basket_items/2`, `with_shipping_address/2` for a `PHYSICAL` item).
 
 ```elixir
 alias Lunixi.Payment.{DirectMethodPayment, Method}
@@ -186,20 +199,26 @@ alias Lunixi.Payment.{InstallmentOptions, StoreCard}
 {:ok, stored} =
   Lunixi.Payments.store_card(
     MyApp.Lunixi,
-    %StoreCard{card: card_fields, card_user_key: buyer_card_key, callback_url: callback_url},
+    %StoreCard{
+      card: card_fields,
+      card_user_key: buyer_card_key,
+      callback_url: callback_url,
+      buyer: buyer,
+      billing_address: billing_address
+    },
     persisted_key
   )
 ```
 
-`store_card/3` and `deactivate_stored_card/3` require an idempotency key; `list_stored_cards/2` and `get_stored_card/2` read the buyer's cards. Card numbers never appear in `inspect/1` output or in an error. `card_taxonomy/1` returns the brand, family and bank reference lists.
+`store_card/3` requires the card holder's buyer and billing address (no basket) and, like `deactivate_stored_card/3`, an idempotency key; `list_stored_cards/2` and `get_stored_card/2` read the buyer's cards. Card numbers never appear in `inspect/1` output or in an error. `card_taxonomy/1` returns the brand, family and bank reference lists.
 
 ### Marketplace and analytics
 
-`create_marketplace_intent/3` takes the intent fields plus `sellers` (`%{"subDealerId" => ..., "amountMinor" => "6000"}`) and an optional `multiSellerPolicy`. The sellers' `amountMinor` values must add up to `amount` (`MARKETPLACE_TOTAL` locally); the idempotency key is required. `failover_recovery_analytics/2` and `provider_credential_analytics/3` send their filters as given (`from`, `to`, `range`, …).
+`create_marketplace_intent/3` takes the intent fields (order details included) plus `sellers` (`%{"subDealerId" => ..., "amountMinor" => "6000"}`) and an optional `multiSellerPolicy`. The sellers' `amountMinor` values must add up to `amount` (`MARKETPLACE_TOTAL` locally); the idempotency key is required. `failover_recovery_analytics/2` and `provider_credential_analytics/3` send their filters as given (`from`, `to`, `range`, …).
 
 ### Payment links
 
-`Lunixi.PaymentLinks` manages links with string-keyed bodies (`Lunixi.Payment.PaymentLink.spec_fields/0`); value sets, minor-unit amount strings, nested objects and `checkout.enabledInstallments` are checked before any request. `create/3` and `send/5` require an idempotency key (8–200 printable characters); `update/5` takes the link's current `rowVersion` and cannot change `usage`, `amountMode` or `currency`.
+`Lunixi.PaymentLinks` manages links with string-keyed bodies (`Lunixi.Payment.PaymentLink.spec_fields/0`); value sets, minor-unit amount strings, nested objects and `checkout.enabledInstallments` are checked before any request. `create/3` and `send/5` require an idempotency key (8–200 printable characters); `update/5` takes the link's current `rowVersion` and cannot change `usage`, `amountMode` or `currency`. `buyerFields` values are `REQUIRED` only (`PaymentLink.buyer_field_requirements/0`): the link page always asks all five buyer fields, as payment providers require them.
 
 ```elixir
 {:ok, link} =
@@ -299,8 +318,20 @@ Webhook data readers take an event verified with `Lunixi.Webhook.verify/3` and r
 These modules call one route table each (`Lunixi.Subscriptions.Values.routes/0`, `Lunixi.Kyc.Values.routes/0`, `Lunixi.Identity.Values.routes/0`, `Lunixi.Marketplace.Values.routes/0`, the same tables as the other Lunixi SDKs). A route lists its body fields or takes a free map the gateway validates, its filters and its `Idempotency-Key` rule; an unknown field or filter, a missing field, a value outside its set or a key the route does not take returns `{:error, %Lunixi.Error{kind: :invalid}}` before any request (`SUBSCRIPTION_FIELD`, `KYC_FILTER`, `MARKETPLACE_VALUE`, `IDEMPOTENCY_KEY_NOT_ACCEPTED` …). Subscription and marketplace amounts are minor-unit strings in bodies, filters and answers (`"0"` is a free plan). Lists return `%Lunixi.Page{}`; on the subscription, plan, customer, card, invoice and audit-log lists send `next_cursor` back as `pageToken`.
 
 ```elixir
+# Renewals take the buyer from this record: identity and billing details are required.
 {:ok, customer} =
-  Lunixi.Subscriptions.Customers.upsert(MyApp.Lunixi, %{externalId: user.id, email: user.email})
+  Lunixi.Subscriptions.Customers.upsert(MyApp.Lunixi, %{
+    externalId: user.id,
+    name: user.first_name,
+    surname: user.last_name,
+    email: user.email,
+    gsmNumber: user.phone,
+    identityNumber: user.identity_number,
+    billingAddress: user.billing.address,
+    billingCity: user.billing.city,
+    billingCountry: user.billing.country,
+    billingZipCode: user.billing.zip_code
+  })
 
 {:ok, subscription} =
   Lunixi.Subscriptions.create(
@@ -313,7 +344,7 @@ Lunixi.Subscriptions.active?(subscription)
 {:ok, _} = Lunixi.Subscriptions.cancel(MyApp.Lunixi, subscription["id"], atPeriodEnd: true)
 ```
 
-Creating a subscription requires a stable key, sent in the header and the body; plan, customer, card, plan-change and charge-retry writes and KYC sessions accept one (1–255 printable characters). Cards are added from the checkout SDK's `paymentMethodToken`; a card number field is refused. `Lunixi.Subscriptions.Portal.create_sdk_session/4` returns the four values the browser portal SDK needs, and `Lunixi.Subscriptions.portal_url/2` the hosted portal URL of a link.
+`Customers.upsert/3` requires `name`, `surname`, `email`, `gsmNumber`, `identityNumber`, `billingAddress`, `billingCity`, `billingCountry` and `billingZipCode` (`billingContactName` and the shipping fields are optional; `phone`, `locale` and `metadata` are not accepted); the gateway answers a missing or invalid field with `Lunixi.Subscriptions.Values.customer_error_codes/0`. Creating a subscription requires a stable key, sent in the header and the body; plan, customer, card, plan-change and charge-retry writes and KYC sessions accept one (1–255 printable characters). Cards are added from the checkout SDK's `paymentMethodToken`; a card number field is refused. `Lunixi.Subscriptions.Portal.create_sdk_session/4` returns the four values the browser portal SDK needs, and `Lunixi.Subscriptions.portal_url/2` the hosted portal URL of a link.
 
 `Lunixi.Kyc.create_session/3` takes `person` or `company` (sent as `customer` with its `customerType`) and `metadata` (sent as `evidenceContextJson`); `list_sessions/2` accepts only `limit` and `cursor`. The `kyc.*` webhook (`Lunixi.Kyc.Events`) is the authority for the result; `Lunixi.Kyc.assurance_meets?/2` compares assurance levels. `Lunixi.Identity` returns device and account-linking signals for a `traceId`, not a verdict; `Lunixi.Identity.device_shared?/2` flags a device used by several accounts.
 
@@ -327,7 +358,7 @@ sellers = [
   Lunixi.Marketplace.create_checkout_intent(MyApp.Lunixi, intent, sellers, "ALL_OR_NOTHING", stored_key)
 ```
 
-The seller legs must add up to `amount` (`MARKETPLACE_TOTAL`) and are passed as an argument, never inside the body. A checkout answer without a token is an error instead of an empty page. `charge_marketplace_card2d/5` and `charge_marketplace_card3d/5` need the full commercial context (`amount`, `currency`, `orderId`, `card`, `buyer`, `billingAddress`, `basketItems`); card data is never logged or part of an error. The split checkout requires an idempotency key, the card charges accept one (16–128 printable characters without spaces, as for payments).
+The seller legs must add up to `amount` (`MARKETPLACE_TOTAL`) and are passed as an argument, never inside the body. A checkout answer without a token is an error instead of an empty page. `charge_marketplace_card2d/5` and `charge_marketplace_card3d/5` need the full commercial context (`amount`, `currency`, `orderId`, `card`, `buyer` with `ip`, `billingAddress`, `basketItems`, `shippingAddress` for a `PHYSICAL` item; missing order fields return `ORDER_DETAILS_REQUIRED` with the paths); card data is never logged or part of an error. The split checkout requires an idempotency key, the card charges accept one (16–128 printable characters without spaces, as for payments).
 
 ### Address dictionary
 

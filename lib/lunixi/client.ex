@@ -18,6 +18,7 @@ defmodule Lunixi.Client do
   @physical_pos "/api/v1/physical-pos"
   @wallet "/api/v1/wallet"
   @long_key_bases ["/api/v1/insurance", "/api/v1/bank-connect"]
+  @field_path ~r/\A[A-Za-z0-9_.\[\]]{1,200}\z/
   @route_key_bases [
     "/api/v1/subscriptions",
     "/api/panel/v1/subscriptions",
@@ -254,10 +255,31 @@ defmodule Lunixi.Client do
         else: "HTTP_ERROR"
 
     {:error,
-     %Error{kind: :api, status: response.status, code: code, request_id: response.request_id}}
+     %Error{
+       kind: :api,
+       status: response.status,
+       code: code,
+       request_id: response.request_id,
+       fields: field_paths(code, response.envelope)
+     }}
   end
 
   defp as_result(error), do: error
+
+  # `details.fields` of an order / subscription customer field error: field
+  # paths only, never values.
+  defp field_paths(code, %{"details" => %{"fields" => [_ | _] = fields}})
+       when code in [
+              "payment.order.field_required",
+              "payment.order.field_invalid",
+              "subscription.customer.field_required",
+              "subscription.customer.field_invalid"
+            ] do
+    paths = Enum.filter(fields, &(is_binary(&1) and Regex.match?(@field_path, &1)))
+    if paths == [], do: nil, else: Enum.take(paths, 100)
+  end
+
+  defp field_paths(_, _), do: nil
 
   defp answered({:ok, _} = result), do: result
   defp answered({:error, error}), do: {:error, {:no_answer, error}}

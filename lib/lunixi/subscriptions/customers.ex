@@ -5,7 +5,15 @@ defmodule Lunixi.Subscriptions.Customers do
   """
   alias Lunixi.Subscriptions
 
-  @doc "Creates or updates a customer: `externalId` and optional `email`, `name`, `phone`, `locale`, `metadata`. The key is optional."
+  @doc """
+  Creates or updates a customer. Renewals take the buyer from this record, so
+  `externalId`, `name`, `surname`, `email`, `gsmNumber`, `identityNumber`,
+  `billingAddress`, `billingCity`, `billingCountry` and `billingZipCode` are
+  required; `billingContactName`, `shippingContactName`, `shippingAddress`,
+  `shippingCity`, `shippingCountry` and `shippingZipCode` are optional. The
+  gateway answers a missing or invalid field with
+  `Lunixi.Subscriptions.Values.customer_error_codes/0`. The key is optional.
+  """
   @spec upsert(Subscriptions.client(), Subscriptions.fields(), String.t() | nil) ::
           Subscriptions.result()
   def upsert(client, request, key \\ nil),

@@ -330,4 +330,39 @@ defmodule Lunixi.SubscriptionsTest do
     refute Subscriptions.terminal?(nil)
     assert Subscriptions.portal_url("t", "https://p.example/") == "https://p.example/?token=t"
   end
+
+  test "a customer upsert requires the identity and billing details" do
+    client = start_client(&ok/1)
+
+    customer = %{
+      externalId: "u1",
+      name: "Ada",
+      surname: "Yilmaz",
+      email: "ada@example.com",
+      gsmNumber: "+905350000000",
+      identityNumber: "11111111111",
+      billingAddress: "Example Street 1",
+      billingCity: "Istanbul",
+      billingCountry: "Turkey",
+      billingZipCode: "34000"
+    }
+
+    assert {:ok, _} = Customers.upsert(client, customer)
+    request = sent()
+    assert request.method == "PUT"
+    assert Jason.decode!(request.body)["billingZipCode"] == "34000"
+
+    assert {:error, %Error{code: "SUBSCRIPTION_REQUIRED"}} =
+             Customers.upsert(client, Map.delete(customer, :surname))
+
+    assert {:error, %Error{code: "SUBSCRIPTION_FIELD"}} =
+             Customers.upsert(client, Map.put(customer, :locale, "tr"))
+
+    refute_received {:request, _}
+
+    assert Lunixi.Subscriptions.Values.customer_error_codes() == %{
+             field_required: "subscription.customer.field_required",
+             field_invalid: "subscription.customer.field_invalid"
+           }
+  end
 end
