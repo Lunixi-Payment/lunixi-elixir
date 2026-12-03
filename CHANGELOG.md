@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.1 — 2026-12-03
+
+- Development dependencies: `db_connection` 2.10.3 (2.10.2 has a high advisory, EEF-CVE-2026-133555). The package itself is unchanged.
+
 ## 2.2.0 — 2026-12-03
 
 - Bank transfers: route preview `Lunixi.BankConnect.Transfers.preview/2` (`POST /api/v1/bank-connect/transfers/preview`; `accountId`, `amountMinor`, one of `receiverIban` / `recipientId` / `receiverAccountId`, optional `currency`) answers `rail`, `arrival`, `receiverBank`, `receiverIbanMasked`, `ownAccount`, `fastStatus` and `notes`; it stores nothing. `Transfers.create/3` takes exactly one receiver — `receiverIban`, `recipientId` (a saved recipient) or `receiverAccountId` (your own account on the same connection: internal transfer); none or several is `BANK_TRANSFER_RECEIVER` —, `receiverName` is required only with `receiverIban` (`BANK_TRANSFER_REQUIRED`), and `saveRecipient` (`%{"nickname" => ...}` or `%{}`) saves the receiver once the bank accepts the transfer. A transfer carries `plannedRail`, `railFallbackFrom`, `recipientId` and `receiverAccountId`. Saved recipients in `Lunixi.BankConnect.TransferRecipients`: `list/2` / `iterate/2` (`q`, `limit`, `cursor`), `create/2` (`iban`, `name`, `nickname`; 409 `bank_connect.transfer.recipient_exists`), `update/3` (`name`, `nickname`; `nickname: ""` removes it), `delete/2`. New values `Values.transfer_arrivals/0`, `fast_statuses/0`, `transfer_preview_notes/0`, `receiver_fields/0`, `recipient_nickname_max/0`, `recipient_search_max/0`; `Values.transfer_routes/0` gains `previewTransfer`, `listTransferRecipients`, `createTransferRecipient`, `updateTransferRecipient`, `deleteTransferRecipient`.
