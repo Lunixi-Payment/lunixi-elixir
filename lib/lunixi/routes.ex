@@ -621,4 +621,9 @@ defmodule Lunixi.Routes do
 
   @doc false
   def fail!(code), do: throw({__MODULE__, %Error{kind: :invalid, code: code}})
+
+  @doc false
+  # fail!/1 naming the field paths (never their values).
+  def fail!(code, fields),
+    do: throw({__MODULE__, %Error{kind: :invalid, code: code, fields: fields}})
 end

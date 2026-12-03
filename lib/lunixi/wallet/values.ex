@@ -32,8 +32,10 @@ defmodule Lunixi.Wallet.Values do
       path: "/api/v1/wallet/end-users",
       idempotency_key: true,
       required: ~w(programId accountType phone),
+      # customerContact: %{"email" => ...} pins the code address of the customer
+      # session (requires externalCustomerId and accountType PERSONAL).
       optional:
-        ~w(externalCustomerId kycRef kycLevelCache displayName corporateAccountId defaultCurrency)
+        ~w(externalCustomerId kycRef kycLevelCache displayName corporateAccountId defaultCurrency customerContact)
     },
     "listEndUsers" => %{
       method: "GET",
@@ -379,6 +381,44 @@ defmodule Lunixi.Wallet.Values do
       method: "POST",
       path: "/api/v1/wallet/bulk-payouts/:batchId/retry-failed",
       idempotency_key: false
+    },
+    # Merchant-vouched customer session (permission wallet:customer-session:create).
+    # No end-user id, identity id, tenant, channel or shop name in the body.
+    "startCustomerSession" => %{
+      method: "POST",
+      path: "/api/v1/wallet/customer-sessions",
+      idempotency_key: true,
+      required: ~w(programId externalCustomerId clientInstanceId clientLabel locale),
+      optional: ~w(password)
+    },
+    "resendCustomerSession" => %{
+      method: "POST",
+      path: "/api/v1/wallet/customer-sessions/resend",
+      idempotency_key: false,
+      idempotency_key_optional: true,
+      required: ~w(programId externalCustomerId clientInstanceId challengeId),
+      optional: ~w(locale)
+    },
+    "completeCustomerSession" => %{
+      method: "POST",
+      path: "/api/v1/wallet/customer-sessions/complete",
+      idempotency_key: false,
+      idempotency_key_optional: true,
+      required: ~w(programId externalCustomerId clientInstanceId challengeId code),
+      optional: ~w(newPassword locale)
+    },
+    "refreshCustomerSession" => %{
+      method: "POST",
+      path: "/api/v1/wallet/customer-sessions/refresh",
+      idempotency_key: false,
+      required: ~w(refreshToken)
+    },
+    "revokeCustomerSession" => %{
+      method: "DELETE",
+      path: "/api/v1/wallet/customer-sessions",
+      idempotency_key: false,
+      query: ~w(programId externalCustomerId clientInstanceId reason),
+      required_query: ~w(programId externalCustomerId clientInstanceId)
     }
   }
 
@@ -402,7 +442,10 @@ defmodule Lunixi.Wallet.Values do
 
   @doc """
   Every wallet route by name: `%{method:, path:, idempotency_key:}` plus
-  `required`, `optional`, `query` and `binary` where they apply.
+  `required`, `optional`, `query`, `binary`, `idempotency_key_optional` (the
+  gateway also takes a key; sent only when given) and `required_query` where
+  they apply. The per-field checks of the customer session routes are
+  `customer_session_rules/0`.
   """
   @spec routes() :: %{String.t() => map()}
   def routes, do: @routes
@@ -462,4 +505,153 @@ defmodule Lunixi.Wallet.Values do
   @doc "`ACTIVE`, `ARCHIVED`."
   @spec corporate_account_statuses() :: [String.t()]
   def corporate_account_statuses, do: ~w(ACTIVE ARCHIVED)
+
+  # ── Customer session ────────────────────────────────────────────────────
+
+  @doc "Revoke reasons of `Lunixi.Wallet.CustomerSessions.revoke/3`: `USER_DELETED`, `WALLET_DETACHED` (the gateway's default), `CREDENTIALS_CHANGED`."
+  @spec customer_session_revoke_reasons() :: [String.t()]
+  def customer_session_revoke_reasons, do: ~w(USER_DELETED WALLET_DETACHED CREDENTIALS_CHANGED)
+
+  @doc "Where the code was sent (information only): `EMAIL`, `SMS`."
+  @spec customer_session_delivery_channels() :: [String.t()]
+  def customer_session_delivery_channels, do: ~w(EMAIL SMS)
+
+  @doc "`otpPurpose` of a start: `MERCHANT_LOGIN` (first activation), `LOGIN`, `DEVICE_VERIFY`."
+  @spec customer_session_otp_purposes() :: [String.t()]
+  def customer_session_otp_purposes, do: ~w(MERCHANT_LOGIN LOGIN DEVICE_VERIFY)
+
+  @doc "`enrollment` of a create-end-user answer with `customerContact`: `CREATED`, `ALREADY_ENROLLED`, `LINKED_EXISTING`."
+  @spec customer_enrollment_statuses() :: [String.t()]
+  def customer_enrollment_statuses, do: ~w(CREATED ALREADY_ENROLLED LINKED_EXISTING)
+
+  @doc "`PENDING_ACTIVATION`, `ACTIVE`."
+  @spec customer_identity_statuses() :: [String.t()]
+  def customer_identity_statuses, do: ~w(PENDING_ACTIVATION ACTIVE)
+
+  @doc "`ATTACHED`, `ALREADY_ATTACHED`."
+  @spec customer_attach_statuses() :: [String.t()]
+  def customer_attach_statuses, do: ~w(ATTACHED ALREADY_ATTACHED)
+
+  @doc """
+  Error codes of the customer session routes and of the portal calls made with
+  its tokens, by name: only the codes the gateway returns. A missing key
+  permission is always 403 `auth.permission.forbidden` on these routes.
+  """
+  @spec customer_session_error_codes() :: %{String.t() => String.t()}
+  def customer_session_error_codes,
+    do: %{
+      "PERMISSION_FORBIDDEN" => "auth.permission.forbidden",
+      "RATE_LIMIT_EXCEEDED" => "RATE_LIMIT_EXCEEDED",
+      "NOT_FOUND" => "WALLET_NOT_FOUND",
+      "CONTACT_PINNED" => "WALLET_CUSTOMER_CONTACT_PINNED",
+      "CONTACT_CONFLICT" => "WALLET_CUSTOMER_CONTACT_CONFLICT",
+      "ENDUSER_ATTACH_MISMATCH" => "WALLET_ENDUSER_ATTACH_MISMATCH",
+      "ATTACH_UNCONFIRMED" => "WALLET_CUSTOMER_ATTACH_UNCONFIRMED",
+      "NOT_ENROLLED" => "WALLET_CUSTOMER_NOT_ENROLLED",
+      "STATE_INVALID" => "WALLET_STATE_INVALID",
+      "STORE_NAME_UNAVAILABLE" => "WALLET_STORE_NAME_UNAVAILABLE",
+      "SESSION_NOT_ISSUED" => "WALLET_CUSTOMER_SESSION_NOT_ISSUED",
+      "REVOKE_INCOMPLETE" => "WALLET_CUSTOMER_REVOKE_INCOMPLETE",
+      "SESSION_BINDING_MISMATCH" => "AUTH_SESSION_BINDING_MISMATCH",
+      "SESSION_BINDING_REQUIRED" => "AUTH_SESSION_BINDING_REQUIRED",
+      "REFRESH_REUSED" => "AUTH_REFRESH_REUSED",
+      "REFRESH_INVALID" => "AUTH_REFRESH_INVALID",
+      "REFRESH_IN_PROGRESS" => "AUTH_REFRESH_IN_PROGRESS",
+      "SESSION_EXPIRED" => "AUTH_SESSION_EXPIRED",
+      "CUSTOMER_SESSION_INVALID" => "AUTH_CUSTOMER_SESSION_INVALID",
+      "CUSTOMER_REAUTH_REQUIRED" => "AUTH_CUSTOMER_REAUTH_REQUIRED",
+      "DEVICE_REVERIFY_REQUIRED" => "AUTH_DEVICE_REVERIFY_REQUIRED",
+      "MERCHANT_SESSION_INPUT_INVALID" => "AUTH_MERCHANT_SESSION_INPUT_INVALID",
+      "MERCHANT_SESSION_UNAVAILABLE" => "AUTH_MERCHANT_SESSION_UNAVAILABLE",
+      "MERCHANT_SESSION_RATE_LIMITED" => "AUTH_MERCHANT_SESSION_RATE_LIMITED",
+      "MERCHANT_SESSION_PASSWORD_NOT_EXPECTED" => "AUTH_MERCHANT_SESSION_PASSWORD_NOT_EXPECTED",
+      "MERCHANT_REVOKE_REASON_INVALID" => "AUTH_MERCHANT_REVOKE_REASON_INVALID",
+      "CUSTOMER_PHONE_INVALID" => "AUTH_CUSTOMER_PHONE_INVALID",
+      "CUSTOMER_EMAIL_REQUIRED" => "AUTH_CUSTOMER_EMAIL_REQUIRED",
+      "CUSTOMER_PASSWORD_REQUIRED" => "AUTH_CUSTOMER_PASSWORD_REQUIRED",
+      "CUSTOMER_PASSWORD_EXPIRED" => "AUTH_CUSTOMER_PASSWORD_EXPIRED",
+      "CUSTOMER_OTP_DESTINATION_NOT_VERIFIED" => "AUTH_CUSTOMER_OTP_DESTINATION_NOT_VERIFIED",
+      "INVALID_CREDENTIALS" => "AUTH_INVALID_CREDENTIALS",
+      "CREDENTIAL_BINDING_MISMATCH" => "AUTH_CREDENTIAL_BINDING_MISMATCH",
+      "ACCOUNT_NOT_ACTIVE" => "AUTH_ACCOUNT_NOT_ACTIVE",
+      "ACCOUNT_LOCKED" => "AUTH_ACCOUNT_LOCKED",
+      "CONTACT_SYNC_PENDING" => "AUTH_CONTACT_SYNC_PENDING",
+      "OTP_INVALID" => "AUTH_OTP_INVALID",
+      "OTP_INVALID_INPUT" => "AUTH_OTP_INVALID_INPUT",
+      "OTP_VERIFY_FAILED" => "AUTH_OTP_VERIFY_FAILED",
+      "OTP_EXPIRED" => "AUTH_OTP_EXPIRED",
+      "OTP_NOT_PENDING" => "AUTH_OTP_NOT_PENDING",
+      "OTP_FRESH_START_REQUIRED" => "AUTH_OTP_FRESH_START_REQUIRED",
+      "OTP_RESEND_THROTTLED" => "AUTH_OTP_RESEND_THROTTLED",
+      "OTP_ACCOUNT_LOCKED" => "AUTH_OTP_ACCOUNT_LOCKED",
+      "OTP_ACCOUNT_UNAVAILABLE" => "AUTH_OTP_ACCOUNT_UNAVAILABLE",
+      "OTP_DEVICE_UNAVAILABLE" => "AUTH_OTP_DEVICE_UNAVAILABLE",
+      "OTP_CHANNEL_UNAVAILABLE" => "AUTH_OTP_CHANNEL_UNAVAILABLE",
+      "SERVICE_UNAVAILABLE" => "AUTH_SERVICE_UNAVAILABLE",
+      "INTERNAL_ERROR" => "AUTH_INTERNAL_ERROR",
+      "UPSTREAM_ERROR" => "AUTH_UPSTREAM_ERROR",
+      "CONTACT_CHANGE_IN_PROGRESS" => "AUTH_CONTACT_CHANGE_IN_PROGRESS",
+      "CUSTOMER_IDENTITY_NOT_FOUND" => "AUTH_CUSTOMER_IDENTITY_NOT_FOUND",
+      "PHONE_VERIFICATION_BINDING_INVALID" => "AUTH_CUSTOMER_PHONE_VERIFICATION_BINDING_INVALID",
+      "PHONE_VERIFICATION_REJECTED" => "AUTH_CUSTOMER_PHONE_VERIFICATION_REJECTED",
+      "PHONE_VERIFICATION_UNAVAILABLE" => "AUTH_CUSTOMER_PHONE_VERIFICATION_UNAVAILABLE"
+    }
+
+  @doc """
+  422 password policy refusals of `complete` (`newPassword`). The code is not
+  consumed: ask for another password and complete again with the same code.
+  """
+  @spec customer_password_policy_codes() :: [String.t()]
+  def customer_password_policy_codes,
+    do: ~w(AUTH_CUSTOMER_PASSWORD_TOO_SHORT AUTH_CUSTOMER_PASSWORD_TOO_LONG
+           AUTH_CUSTOMER_PASSWORD_SEQUENTIAL AUTH_CUSTOMER_PASSWORD_REPEATED
+           AUTH_CUSTOMER_PASSWORD_DATE_PATTERN AUTH_CUSTOMER_PASSWORD_CONTAINS_PHONE
+           AUTH_CUSTOMER_PASSWORD_TOO_COMMON AUTH_CUSTOMER_PASSWORD_INVALID
+           AUTH_CUSTOMER_PASSWORD_REUSED)
+
+  @doc "`customerContact` of create end user: only `email` (at most 160 characters), pinned for good."
+  @spec customer_contact_fields() :: [String.t()]
+  def customer_contact_fields, do: ~w(email)
+
+  @doc "The plugin installation id: `^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$`."
+  @spec client_instance_id_pattern() :: Regex.t()
+  def client_instance_id_pattern, do: ~r/\A[A-Za-z0-9][A-Za-z0-9._:-]{7,127}\z/
+
+  @doc "The device name the customer sees (trimmed): a letter or digit first, 2–64 characters, no `< > { } \"` or control character."
+  @spec client_label_pattern() :: Regex.t()
+  def client_label_pattern, do: ~r/\A[\p{L}\p{N}][^<>{}"\x{0}-\x{1f}\x{7f}]{1,63}\z/u
+
+  @doc "`locale`: `^[a-z]{2,3}(-[A-Za-z]{2,4})?$`."
+  @spec locale_pattern() :: Regex.t()
+  def locale_pattern, do: ~r/\A[a-z]{2,3}(?:-[A-Za-z]{2,4})?\z/
+
+  @doc "The customer session code: 4–10 digits, as text."
+  @spec session_code_pattern() :: Regex.t()
+  def session_code_pattern, do: ~r/\A\d{4,10}\z/
+
+  @doc "A UUID."
+  @spec uuid_pattern() :: Regex.t()
+  def uuid_pattern,
+    do: ~r/\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z/
+
+  @doc """
+  Per-field checks of the customer session routes, run before sending (the
+  gateway DTO rules): `pattern`, `min` / `max` (UTF-16 code units, as the
+  gateway counts), `trim` (checked and sent trimmed), `one_of`.
+  """
+  @spec customer_session_rules() :: %{String.t() => map()}
+  def customer_session_rules,
+    do: %{
+      "programId" => %{pattern: uuid_pattern()},
+      "externalCustomerId" => %{trim: true, min: 1, max: 128},
+      "clientInstanceId" => %{pattern: client_instance_id_pattern()},
+      "clientLabel" => %{trim: true, pattern: client_label_pattern()},
+      "locale" => %{pattern: locale_pattern()},
+      "password" => %{min: 1, max: 256},
+      "challengeId" => %{pattern: uuid_pattern()},
+      "code" => %{pattern: session_code_pattern()},
+      "newPassword" => %{min: 8, max: 256},
+      "refreshToken" => %{pattern: ~r/\Aat_custr_/, max: 200},
+      "reason" => %{one_of: customer_session_revoke_reasons()}
+    }
 end

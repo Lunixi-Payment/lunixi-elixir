@@ -35,6 +35,7 @@ defmodule Lunixi.CatalogParityTest do
     "wallet.payments" => Lunixi.Wallet.Payments,
     "wallet.qr" => Lunixi.Wallet.Qr,
     "wallet.bulkPayouts" => Lunixi.Wallet.BulkPayouts,
+    "wallet.customerSessions" => Lunixi.Wallet.CustomerSessions,
     "bankConnect" => Lunixi.BankConnect,
     "bankConnect.transfers" => Lunixi.BankConnect.Transfers,
     "bankConnect.fx" => Lunixi.BankConnect.Fx,
@@ -78,7 +79,9 @@ defmodule Lunixi.CatalogParityTest do
     "stepUp" => :step_up,
     "free" => :free,
     "optionalBody" => :optional_body,
-    "anyQuery" => :any_query
+    "anyQuery" => :any_query,
+    "idempotencyKeyOptional" => :idempotency_key_optional,
+    "requiredQuery" => :required_query
   }
 
   defp read_json(path), do: path |> File.read!() |> Jason.decode!()
@@ -124,7 +127,14 @@ defmodule Lunixi.CatalogParityTest do
     assert Enum.sort(Map.keys(ours)) == Enum.sort(Map.keys(theirs))
 
     for {name, route} <- theirs do
-      expected = Map.new(route, fn {key, value} -> {Map.fetch!(@route_keys, key), value} end)
+      # rules hold regular expressions (the catalog keeps them as {"$pattern"}
+      # objects); the customer session rules are tested in
+      # wallet_customer_session_test.exs.
+      expected =
+        route
+        |> Map.delete("rules")
+        |> Map.new(fn {key, value} -> {Map.fetch!(@route_keys, key), value} end)
+
       assert Map.fetch!(ours, name) == expected, "route #{name}"
     end
   end

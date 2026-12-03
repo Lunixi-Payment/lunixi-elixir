@@ -17,6 +17,7 @@ defmodule Lunixi.Client do
   @payment_links "/api/v1/payments/links"
   @physical_pos "/api/v1/physical-pos"
   @wallet "/api/v1/wallet"
+  @wallet_portal "/api/portal/v1/wallet"
   @long_key_bases ["/api/v1/insurance", "/api/v1/bank-connect"]
   @field_path ~r/\A[A-Za-z0-9_.\[\]]{1,200}\z/
   @route_key_bases [
@@ -47,7 +48,12 @@ defmodule Lunixi.Client do
   @doc """
   Sends a documented merchant API request through shared signing and bounded transport.
 
-  Options: `:body`, `:query`, `:idempotency_key`, `:actor_id` (sent as `X-Actor-Id`) and `:accept`
+  Options: `:body`, `:query`, `:idempotency_key`, `:actor_id` (sent as `X-Actor-Id`),
+  `:bearer` (sent as `Authorization: Bearer` instead of the merchant access token:
+  the wallet customer session of the portal routes; a 401 is then returned, never
+  answered by minting a merchant token), `:reauth` (`false`: a 401 is returned at
+  once), `:end_user_ip` (sent as `X-Lunixi-End-User-Ip`, an IPv4 or IPv6 address;
+  a signal only, not signed) and `:accept`
   (`"application/json"` by default; `"application/pdf, application/json"` for a
   document download and `"image/svg+xml, application/json"` or
   `"image/png, application/json"` for an image and `"text/csv, application/json"`
@@ -71,8 +77,11 @@ defmodule Lunixi.Client do
     actor = Keyword.get(opts, :actor_id)
     query = Keyword.get(opts, :query, [])
     accept = Keyword.get(opts, :accept, "application/json")
+    bearer = Keyword.get(opts, :bearer)
 
     with :ok <- validate(method, path, body, key),
+         true <- (is_nil(bearer) or Guards.header?(bearer, 8192)) || Error.invalid("BEARER"),
+         {:ok, end_user_ip} <- Lunixi.Wallet.Rules.end_user_ip(Keyword.get(opts, :end_user_ip)),
          true <-
            (is_nil(actor) or
               (is_binary(actor) and Regex.match?(~r/^[A-Za-z0-9._@+-]{1,64}$/, actor))) ||
@@ -93,7 +102,10 @@ defmodule Lunixi.Client do
         actor: actor,
         accept: accept,
         answer: answer,
-        retry: Keyword.get(opts, :retry, true) != false
+        retry: Keyword.get(opts, :retry, true) != false,
+        reauth: Keyword.get(opts, :reauth, true) != false and is_nil(bearer),
+        bearer: bearer,
+        end_user_ip: end_user_ip
       }
 
       loop(client, settings, request, 0, false)
@@ -160,7 +172,7 @@ defmodule Lunixi.Client do
 
   defp key?(path, key) do
     cond do
-      under?(path, @wallet) ->
+      under?(path, @wallet) or under?(path, @wallet_portal) ->
         Guards.wallet_key?(key)
 
       Enum.any?(@route_key_bases, &under?(path, &1)) ->
@@ -185,7 +197,7 @@ defmodule Lunixi.Client do
         "/api/v1/payments/split"
       ] or
         (String.starts_with?(path, "/api/v1/payments/") and
-           String.ends_with?(path, ["/capture", "/refund", "/void"]))
+           String.ends_with?(path, ["/capture", "/refund", "/refund-to-wallet", "/void"]))
 
   defp encode_body(nil), do: {:ok, nil}
 
@@ -206,15 +218,17 @@ defmodule Lunixi.Client do
     safe = method == :get or not is_nil(key)
     max_retries = if request.retry, do: settings.max_retries, else: 0
 
-    with {:ok, token} <- call(client, :token, settings.timeout + 1_000),
+    with {:ok, token} <- bearer_or_token(client, request.bearer, settings),
          {:ok, headers} <- call(client, {:sign, method, target, body}, settings.timeout + 1_000) do
+      ip = if request.end_user_ip, do: [{"x-lunixi-end-user-ip", request.end_user_ip}], else: []
+
       result =
         Transport.exchange(
           settings,
           method,
           target,
           body,
-          headers ++ [{"accept", request.accept}],
+          headers ++ [{"accept", request.accept}] ++ ip,
           token,
           key,
           request.actor
@@ -227,7 +241,7 @@ defmodule Lunixi.Client do
         pending_split?(path, result) ->
           validate_money_result(path, result)
 
-        match?({:ok, %{status: 401}}, result) and safe and not refreshed ->
+        match?({:ok, %{status: 401}}, result) and safe and not refreshed and request.reauth ->
           call(client, {:invalidate, token}, 5_000)
           loop(client, settings, request, retries, true)
 
@@ -243,6 +257,9 @@ defmodule Lunixi.Client do
       end
     end
   end
+
+  defp bearer_or_token(client, nil, settings), do: call(client, :token, settings.timeout + 1_000)
+  defp bearer_or_token(_client, bearer, _settings), do: {:ok, bearer}
 
   defp validate_money_result(path, {:ok, response} = result) do
     if not Lunixi.Money.fiat_route?(path) or Lunixi.Money.fields?(response.envelope, true),
@@ -315,7 +332,7 @@ defmodule Lunixi.Client do
   end
 
   @impl true
-  def init(config), do: {:ok, %{config: config, token: nil, expiry: 0}}
+  def init(config), do: {:ok, %{config: config, token: nil, expiry: 0, wallet_refresh: %{}}}
   @impl true
   def handle_call(:settings, _from, state),
     do: {:reply, {:ok, %{state.config | private_key: nil, key_id: nil}}, state}
@@ -329,6 +346,36 @@ defmodule Lunixi.Client do
 
   def handle_call({:sign, method, path, body}, _from, state),
     do: {:reply, {:ok, Signing.headers(state.config, method, path, body)}, state}
+
+  # Wallet customer session refresh, one at a time per customer key across every
+  # portal of this client: the first caller leads (and is monitored), the others
+  # wait for its result.
+  def handle_call({:wallet_refresh_join, customer_key}, {pid, _} = from, state) do
+    case Map.fetch(state.wallet_refresh, customer_key) do
+      {:ok, flight} ->
+        flight = %{flight | waiters: [from | flight.waiters]}
+        {:noreply, %{state | wallet_refresh: Map.put(state.wallet_refresh, customer_key, flight)}}
+
+      :error ->
+        ref = Process.monitor(pid)
+        flight = %{leader: pid, ref: ref, waiters: []}
+
+        {:reply, :leader,
+         %{state | wallet_refresh: Map.put(state.wallet_refresh, customer_key, flight)}}
+    end
+  end
+
+  def handle_call({:wallet_refresh_done, customer_key, result}, {pid, _}, state) do
+    case Map.fetch(state.wallet_refresh, customer_key) do
+      {:ok, %{leader: ^pid} = flight} ->
+        Process.demonitor(flight.ref, [:flush])
+        Enum.each(flight.waiters, &GenServer.reply(&1, result))
+        {:reply, :ok, %{state | wallet_refresh: Map.delete(state.wallet_refresh, customer_key)}}
+
+      _ ->
+        {:reply, :ok, state}
+    end
+  end
 
   def handle_call(:token, _from, state) do
     if state.token && System.monotonic_time(:millisecond) < state.expiry do
@@ -366,6 +413,21 @@ defmodule Lunixi.Client do
         error
     end
   end
+
+  @impl true
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, state) do
+    case Enum.find(state.wallet_refresh, fn {_, flight} -> flight.ref == ref end) do
+      {customer_key, flight} ->
+        error = {:error, %Error{kind: :wallet_customer_session, code: "REFRESH_INTERRUPTED"}}
+        Enum.each(flight.waiters, &GenServer.reply(&1, error))
+        {:noreply, %{state | wallet_refresh: Map.delete(state.wallet_refresh, customer_key)}}
+
+      nil ->
+        {:noreply, state}
+    end
+  end
+
+  def handle_info(_message, state), do: {:noreply, state}
 
   @impl true
   def format_status(status),

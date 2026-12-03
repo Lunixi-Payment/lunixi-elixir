@@ -6,15 +6,48 @@ defmodule Lunixi.Error do
   error (`buyer.email`, `basketItems.0.category1` …): the missing paths of a
   local `ORDER_DETAILS_REQUIRED` check, or the gateway's `details.fields` of a
   `payment.order.*` / `subscription.customer.*` answer. It is `nil` otherwise.
+
+  Wallet customer session errors (`Lunixi.Wallet.CustomerSessions`,
+  `Lunixi.Wallet.Portal`) use these kinds:
+
+    * `:wallet_customer_session_expired` — expired, revoked, refresh token
+      invalid, re-authentication required, or no session stored (`status` 0);
+      `session_ended: true`, start a new session (the portal has deleted the
+      stored record)
+    * `:wallet_customer_refresh_reused` — 401 `AUTH_REFRESH_REUSED`: the
+      gateway revoked the whole session; `session_ended: true`
+    * `:wallet_customer_session_binding` — 401 `AUTH_SESSION_BINDING_MISMATCH`
+      / `_REQUIRED`: signed with another key; the session is kept
+    * `:wallet_customer_session` — 409 `AUTH_REFRESH_IN_PROGRESS` still
+      running after the waits; the session is kept, retry shortly
+    * `:wallet_customer_session_not_issued` — 503
+      `WALLET_CUSTOMER_SESSION_NOT_ISSUED`: no session was opened; start again
+    * `:wallet_customer_revoke_incomplete` — 503
+      `WALLET_CUSTOMER_REVOKE_INCOMPLETE`: send the same revoke again
+
+  `customer_key` names the portal's customer; `retry_after` is the
+  `Retry-After` header in seconds when there was one.
   """
-  defexception [:kind, :code, :status, :request_id, :fields]
+  defexception [
+    :kind,
+    :code,
+    :status,
+    :request_id,
+    :fields,
+    :retry_after,
+    :customer_key,
+    session_ended: false
+  ]
 
   @type t :: %__MODULE__{
           kind: atom(),
           code: String.t() | nil,
           status: integer() | nil,
           request_id: String.t() | nil,
-          fields: [String.t()] | nil
+          fields: [String.t()] | nil,
+          retry_after: non_neg_integer() | nil,
+          customer_key: String.t() | nil,
+          session_ended: boolean()
         }
   @impl true
   def message(%__MODULE__{kind: kind, code: code, status: status, fields: [_ | _] = fields}),

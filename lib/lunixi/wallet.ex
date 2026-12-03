@@ -6,7 +6,9 @@ defmodule Lunixi.Wallet do
   The calls are grouped by area, as in the other Lunixi SDKs:
   `Lunixi.Wallet.Programs`, `EndUsers`, `Wallets`, `Deposits`, `Corporate`,
   `Fees`, `Transfers`, `Withdrawals`, `Operations`, `Topups`, `Payments`,
-  `Qr` and `BulkPayouts`. Every call is signed, reads included; the
+  `Qr`, `BulkPayouts` and `CustomerSessions`; `Lunixi.Wallet.Portal` calls the
+  customer's own portal routes with a merchant-vouched customer session
+  (`portal/4`). Every call is signed, reads included; the
   merchant, its programs and its end users come from the signing key. The key
   needs the WALLET_SERVICE product (otherwise 403 `PRODUCT_NOT_ENABLED`) and
   the wallet permission behind the route (otherwise 403
@@ -56,6 +58,16 @@ defmodule Lunixi.Wallet do
   @doc "Checks the key reaches the wallet (`GET /ping`: signature, product, a manage permission)."
   @spec ping(client()) :: result()
   def ping(client), do: invoke(client, "ping")
+
+  @doc """
+  A `Lunixi.Wallet.Portal` for `customer_key` whose session tokens live in
+  `token_store` (`Lunixi.Wallet.CustomerTokenStore`). Options:
+  `refresh_skew_seconds`, `end_user_ip`.
+  """
+  @spec portal(client(), String.t(), module() | {module(), term()}, keyword()) ::
+          {:ok, Lunixi.Wallet.Portal.t()} | {:error, Lunixi.Error.t()}
+  def portal(client, customer_key, token_store, opts \\ []),
+    do: Lunixi.Wallet.Portal.new(client, customer_key, token_store, opts)
 
   @doc false
   # One route of the table; the answer's `data`.

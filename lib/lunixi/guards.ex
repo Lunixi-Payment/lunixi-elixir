@@ -38,7 +38,11 @@ defmodule Lunixi.Guards do
   def path?(path),
     do:
       is_binary(path) and byte_size(path) <= 4096 and
-        String.starts_with?(path, ["/api/v1/", "/api/panel/v1/subscriptions/portal/"]) and
+        String.starts_with?(path, [
+          "/api/v1/",
+          "/api/panel/v1/subscriptions/portal/",
+          "/api/portal/v1/wallet/"
+        ]) and
         Regex.match?(~r/^(?:[A-Za-z0-9\/_~.:-]|%[0-9A-F]{2})+$/, path) and encoded_reserved?(path) and
         not String.contains?(path, "//") and
         not Enum.any?(String.split(path, "/"), &(&1 in [".", ".."])) and

@@ -6,11 +6,19 @@ defmodule Lunixi.Wallet.EndUsers do
   Creates an end user and their default wallet (`POST /end-users`):
   `programId`, `accountType`, `phone` and optional `externalCustomerId`,
   `kycRef`, `kycLevelCache`, `displayName`, `corporateAccountId`,
-  `defaultCurrency`. The key is required.
+  `defaultCurrency`, `customerContact`. The key is required.
+
+  `customerContact: %{"email" => ...}` pins the address the customer session
+  code goes to (it cannot be changed through the API later); it requires
+  `externalCustomerId` and `accountType: "PERSONAL"` and is checked before
+  sending (only `email`, trimmed, at most 160 characters). The answer adds
+  `customerContact` and `enrollment` (`Lunixi.Wallet.Values.customer_enrollment_statuses/0`).
   """
   @spec create(Wallet.client(), Wallet.fields(), String.t()) :: Wallet.result()
-  def create(client, request, key),
-    do: Wallet.invoke(client, "createEndUser", body: request, idempotency_key: key)
+  def create(client, request, key) do
+    with {:ok, body} <- Lunixi.Wallet.Rules.end_user_request(request),
+         do: Wallet.invoke(client, "createEndUser", body: body, idempotency_key: key)
+  end
 
   @doc "End users (`GET /end-users`). Filters: `programId`, `accountType`, `status`, `corporateAccountId`, `merchantCategoryState`, `limit`, `cursor`."
   @spec list(Wallet.client(), Wallet.fields()) :: Wallet.page()

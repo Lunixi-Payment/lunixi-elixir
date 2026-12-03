@@ -12,6 +12,7 @@ defmodule Lunixi.Payments do
     MethodFields,
     OrderDetails,
     PromissoryNote,
+    RefundToWallet,
     Split,
     StoreCard
   }
@@ -345,6 +346,60 @@ defmodule Lunixi.Payments do
   @doc "Refunds a positive minor-unit string amount; nil is invalid."
   def refund(client, id, amount, reason, key),
     do: mutation(client, "refund", id, amount, reason, key)
+
+  @doc """
+  Refunds a captured LIVE payment to the buyer's wallet in your wallet program
+  instead of the card (`POST /api/v1/payments/{id}/refund-to-wallet`,
+  permission `payment:refund-to-wallet`, signed; the idempotency key is
+  required, as for `refund/5`).
+
+  `request` (a map, or `nil`) takes only `Lunixi.Payment.RefundToWallet.fields/0`:
+  `amount` (positive minor-unit string; leave it out to refund the remaining
+  refundable amount), `reason`, `programId` (leave it out when you run a
+  single program) and `customerId` (your own id of the buyer, a STRONG match;
+  without it only the phone recorded on the order is tried, a WEAK match).
+  When no wallet user is found the refund goes to the card. Marketplace /
+  split payments are refused. Any other field returns
+  `REFUND_TO_WALLET_FIELD` before sending; an empty request sends no body. A
+  payment paid WITH the wallet is refunded with `refund/5` and only in full
+  (`Lunixi.Payment.RefundToWallet.wallet_partial_refund_unsupported/0`). The
+  answer is the payment, as `refund/5` returns it.
+  """
+  def refund_to_wallet(client, id, request, key) do
+    with_id(id, fn ->
+      with {:ok, body} <- RefundToWallet.body(request, RefundToWallet.fields()),
+           true <- Guards.key?(key) || Error.invalid("IDEMPOTENCY_KEY_REQUIRED") do
+        Client.request(client, :post, "/api/v1/payments/#{id}/refund-to-wallet",
+          body: if(body == %{}, do: nil, else: body),
+          idempotency_key: key
+        )
+      end
+    end)
+  end
+
+  @doc """
+  Read-only: can `refund_to_wallet/4` be offered for this payment, to whom
+  (masked) and how strong is the match
+  (`POST /api/v1/payments/{id}/refund-to-wallet/eligibility`, same
+  permission, signed, no idempotency key; a POST keeps `customerId` out of
+  URLs and logs). `request` takes only
+  `Lunixi.Payment.RefundToWallet.eligibility_fields/0` (`customerId`,
+  `programId`); an empty request sends `{}`. The answer's `data`:
+  `eligible`, `matchedBy` (`Lunixi.Payment.RefundToWalletMatchedBy`),
+  `matchStrength` (`Lunixi.Payment.RefundToWalletMatchStrength`),
+  `maskedTarget`, `defaultDestination` (always `CARD`) and `reason`
+  (`Lunixi.Payment.RefundToWalletEligibilityReason`). Nothing moves until
+  `refund_to_wallet/4` is called.
+  """
+  def refund_to_wallet_eligibility(client, id, request \\ %{}) do
+    with_id(id, fn ->
+      with {:ok, body} <- RefundToWallet.body(request, RefundToWallet.eligibility_fields()) do
+        Client.request(client, :post, "/api/v1/payments/#{id}/refund-to-wallet/eligibility",
+          body: body
+        )
+      end
+    end)
+  end
 
   @doc """
   Releases an authorization; this is not a captured payment refund. On a

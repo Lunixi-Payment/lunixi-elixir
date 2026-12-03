@@ -108,7 +108,7 @@ A token, browser completion, HTTP success or `AUTHORIZED` status is **not proof 
 
 | Module | Methods |
 |---|---|
-| `Lunixi.Payments` | `create_intent`, `get`, `list`, `methods` / `list_payment_methods`, `capture`, `capture_remaining`, `refund`, `refund_remaining`, `void` |
+| `Lunixi.Payments` | `create_intent`, `get`, `list`, `methods` / `list_payment_methods`, `capture`, `capture_remaining`, `refund`, `refund_remaining`, `refund_to_wallet`, `refund_to_wallet_eligibility`, `void` |
 | `Lunixi.Payments` payment methods | `direct_method_payment`, `confirm_payment_action`, `resend_payment_action` |
 | `Lunixi.Payments` promissory notes | `get_promissory_notes`, `cancel_promissory_notes`, `download_promissory_note_document` |
 | `Lunixi.Payments` bank transfer | `list_bank_transfer_exceptions`, `accept_bank_transfer_exception`, `mark_bank_transfer_exception_refunded` |
@@ -121,7 +121,7 @@ A token, browser completion, HTTP success or `AUTHORIZED` status is **not proof 
 | `Lunixi.PhysicalPosManagement` | Stores, registers, terminals with bank and provider rows and device links, devices, device keys, activation codes, end-of-day policies, catalog and overview |
 | `Lunixi.PhysicalPos.*` values | `Values`, `Events`, `CardData` |
 | `Lunixi.Payment.*` values | `Method`, `ActionType`, `ProviderSelection`, `ProviderSelectionMode`, `PromissoryNote`, `BankTransfer`, `Events`, `PaymentLink` |
-| `Lunixi.Wallet` | `ping`; `Programs`, `EndUsers`, `Wallets`, `Deposits`, `Corporate`, `Fees`, `Transfers`, `Withdrawals`, `Operations`, `Topups`, `Payments`, `Qr`, `BulkPayouts` |
+| `Lunixi.Wallet` | `ping`, `portal`; `Programs`, `EndUsers`, `Wallets`, `Deposits`, `Corporate`, `Fees`, `Transfers`, `Withdrawals`, `Operations`, `Topups`, `Payments`, `Qr`, `BulkPayouts`, `CustomerSessions`, `Portal` |
 | `Lunixi.BankConnect` | `list_banks`, `list_connections`, `get_connection`, `list_accounts`, `get_account`, `request_sync`, `list_balances`, `list_transactions`, `get_transaction`, `iterate_*`; `Transfers` (`list_purposes`, `preview`, `create`, `list`, `get`), `TransferRecipients` (`list`, `create`, `update`, `delete`), `Fx` (`list_rates`, `create_quote`, `create_order`, `list_orders`, `get_order`), `PosAccounts` (`list_accounts`, `get_account`, `list_terminals`, `list_transactions`, `list_statement`, `get_day_summary`, `request_sync`) |
 | `Lunixi.Sanction` | `screen_name`, `screen_wallet`, `screen_website`, `screen_account`, `screen_transaction`, `screen_public_procurement_ban`, `screen_adverse_media`, `evaluate_behavioral_alert`, `list_screening_history`, `register_monitoring`, `list_monitoring_alerts`, `list_monitored_entities`, `list_monitoring_matches`, `get_dataset_freshness`, `search_entities`, `get_entity_profile`, `get_entity_graph`, `get_indirect_exposure`, `get_ownership_aggregation`, `list_blacklist_entries`, `iterate_*`, `clear_screening?` |
 | `Lunixi.Insurance` | `list_products`, `search_products`, `list_reference_values`, `create_quote`, `get_quote`, `create_order`, `list_orders`, `get_order`, `bind_payment`, `confirm_payment`, `issue_policy`, `cancel_order`, `refund_premium`, `create_lead`, `list_leads`, `get_lead`, `get_policy_document`, `get_policy_receipt`, `get_policy_certificate`, `get_reconciliation_summary`, `list_reconciliation_orders`, `export_reconciliation`, `iterate_*`, `consent_from_quote`, `premium_basket_item` |
@@ -141,6 +141,8 @@ Lunixi.Payments.capture_remaining(MyApp.Lunixi, payment_id, persisted_capture_ke
 Lunixi.Payments.refund_remaining(MyApp.Lunixi, payment_id, "Customer return", persisted_refund_key)
 # Explicit nil amounts are invalid. void releases an authorization.
 ```
+
+**Refund to wallet.** `Lunixi.Payments.refund_to_wallet(MyApp.Lunixi, payment_id, %{"amount" => "1500", "customerId" => "cust_10241"}, persisted_key)` refunds a captured LIVE payment to the buyer's wallet in your wallet program instead of the card (`POST /api/v1/payments/{id}/refund-to-wallet`, permission `payment:refund-to-wallet`, signed, key required as for `refund/5`). The request takes only `Lunixi.Payment.RefundToWallet.fields/0` (`amount`, `reason`, `programId`, `customerId`; atom keys and `:program_id` / `:customer_id` work too); leave `amount` out (or pass `%{}` / `nil`) to refund the remaining refundable amount, and no body is sent. `customerId` (your own id of the buyer) is a STRONG match; without it only the phone on the order is tried (WEAK). When no wallet user is found the refund goes to the card; marketplace / split payments are refused. The read-only `refund_to_wallet_eligibility(MyApp.Lunixi, payment_id, %{"customerId" => "cust_10241"})` (`POST …/refund-to-wallet/eligibility`, no key, `Lunixi.Payment.RefundToWallet.eligibility_fields/0`; an empty request sends `{}`) answers `data` `%{"eligible", "matchedBy", "matchStrength", "maskedTarget", "defaultDestination" => "CARD", "reason"}` (`Lunixi.Payment.RefundToWalletMatchedBy`, `RefundToWalletMatchStrength`, `RefundToWalletEligibilityReason`); nothing moves until `refund_to_wallet/4` is called. Other fields return `REFUND_TO_WALLET_FIELD` before sending (`REFUND_TO_WALLET_AMOUNT`, `REFUND_TO_WALLET_TEXT` for bad values). A payment paid with the wallet is refunded with `refund/5` and only in full (`Lunixi.Payment.RefundToWallet.wallet_partial_refund_unsupported/0`).
 
 Split validates integer total/leg amounts, 1–5 legs and exact balance; the body carries only `Lunixi.Payment.Split.fields/0` (`SPLIT_FIELD`), the order details (`buyer`, `billingAddress`, `basketItems`, `shippingAddress` for a `PHYSICAL` item) included and required. A card leg carries no method block; a non-card leg carries only its own `mobileBilling`, `wallet` or `promissoryNote` block with a `providerCode` (a promissory-note leg uses `noteCount`); meal card, open banking, shopping loan and bank transfer cannot be legs (`SPLIT_LEG_BLOCK`). Other method-specific schema validation stays in the gateway. `list_splits/2` takes `status` and `currency` (a value or a list), `createdFrom`, `createdTo`, `orderId`, `ownerRef`, `limit` (1–100) and `after`. Pending split states can return a response with HTTP 400 and must remain unpaid. Compensation, partial refunds and reconciliation-required states need explicit handling.
 
@@ -306,6 +308,31 @@ transfer = Map.put(transfer, :scheduleVersionId, fee["scheduleVersionId"])
 ```
 
 Wallet writes that move money or create records require a stable key (1–128 printable characters). Bank transfers and exchange orders send a new UUID v4 when you pass no key, and retry a network error or 5xx with the same key; pass your own payout id to retry across processes. A transfer whose outcome is unknown stays `SUBMITTED` with `outcomeUnknown: true`: do not send it again with a new key.
+
+### Wallet customer session and portal
+
+An end user created with `customerContact: %{"email" => ...}` (requires `externalCustomerId` and `accountType: "PERSONAL"`; the address is pinned for good) can open a merchant-vouched customer session with `Lunixi.Wallet.CustomerSessions` (permission `wallet:customer-session:create`; a missing permission is 403 `auth.permission.forbidden`). The code goes to the pinned contact over the channel the platform picks: there is no channel parameter.
+
+```elixir
+alias Lunixi.Wallet.{CustomerSessions, Portal}
+
+target = %{"programId" => program_id, "externalCustomerId" => customer_id, "clientInstanceId" => installation_id}
+
+{:ok, started} =
+  CustomerSessions.start(MyApp.Lunixi, Map.merge(target, %{"clientLabel" => "Mağaza: example.com", "locale" => "tr"}),
+    login_key, end_user_ip: remote_ip)
+
+{:ok, tokens} =
+  CustomerSessions.complete(MyApp.Lunixi, Map.merge(target, %{"challengeId" => started["challengeId"], "code" => code}))
+
+{:ok, portal} = Portal.new(MyApp.Lunixi, "#{program_id}:#{customer_id}", {MyApp.WalletTokenStore, []}, end_user_ip: remote_ip)
+{:ok, _} = Portal.save_session(portal, tokens)
+{:ok, balances} = Portal.get_balances(portal)
+```
+
+`start/4` requires a key; `resend/4` and `complete/4` send one only when given; `refresh/3` and `revoke/3` take none (`revoke` is a signed `DELETE` with the target in the query). All five calls are sent once (no automatic retry after a 5xx or a network error) and none answers a 401 by sending again; `end_user_ip:` is sent as `X-Lunixi-End-User-Ip`. Fields are checked before sending (`Lunixi.Wallet.Values.customer_session_rules/0`): a refused value is `WALLET_VALUE` naming the field in `Lunixi.Error.fields`, never its value.
+
+`Lunixi.Wallet.Portal` calls `/api/portal/v1/wallet/me/*` and `/api/portal/v1/wallet/auth/email-change` (`Lunixi.Wallet.PortalValues.routes/0`) with `Authorization: Bearer <accessToken>` and the signature of the same key; the merchant token is never sent. Bodies are taken whole and checked against the table: an unknown field, or a key on a route that takes none, is an `:invalid` error. The wallet e-mail change runs `start_email_change/3` (wallet password, a key of 16–64 `[A-Za-z0-9_-]`) → `verify_current_email_change/4` → `complete_email_change/4`; its `reauthRequired: true` answer deletes the stored session (sign in again). Implement `Lunixi.Wallet.CustomerTokenStore` (`get/2`, `set/3`, `delete/2`, and `with_lock/3` when several nodes share the store; encrypt the records yourself); `Lunixi.Wallet.InMemoryCustomerTokenStore` is for tests and single nodes. The access token is refreshed 30 s (`refresh_skew_seconds`) before it expires or after a 401 `AUTH_CUSTOMER_SESSION_INVALID`, one refresh at a time per customer for every portal of the same client; a 409 `AUTH_REFRESH_IN_PROGRESS` waits for the other process instead of sending the refresh token again. Error kinds: `:wallet_customer_session_expired` and `:wallet_customer_refresh_reused` (`session_ended: true`: the record is deleted, start a new session), `:wallet_customer_session_binding` (signed with another key; the record is kept), `:wallet_customer_session_not_issued` (start again), `:wallet_customer_revoke_incomplete` (send the same revoke again). Codes: `Lunixi.Wallet.Values.customer_session_error_codes/0`.
 
 Sanction screening returns matches, not verdicts. `Lunixi.Sanction.clear_screening?/1` is true only when nothing was found and, where coverage is reported, `coverageStatus` is `COMPLETE`; a screening that could not run is an error, never an empty result.
 
