@@ -1,12 +1,12 @@
 defmodule Lunixi.BankConnect.TransferRequest do
   @moduledoc false
-  # Calls of Lunixi.BankConnect.Transfers and Lunixi.BankConnect.Fx through
+  # Calls of Lunixi.BankConnect.Transfers, .TransferRecipients and .Fx through
   # the route table (Values.transfer_routes/0): bodies are whitelisted and
   # their values checked (BANK_TRANSFER_FIELD, BANK_TRANSFER_REQUIRED,
-  # BANK_TRANSFER_VALUE, MONEY_STRING); a caller's Idempotency-Key is checked
-  # (8–200 printable ASCII) and a missing one becomes a new UUID v4. A keyed
-  # call is retried by the client with the same key on a network error, 429
-  # or 5xx.
+  # BANK_TRANSFER_VALUE, BANK_TRANSFER_RECEIVER, MONEY_STRING); a caller's
+  # Idempotency-Key is checked (8–200 printable ASCII) and a missing one
+  # becomes a new UUID v4. A keyed call is retried by the client with the same
+  # key on a network error, 429 or 5xx.
 
   alias Lunixi.{Guards, Routes}
   alias Lunixi.BankConnect.{Filters, Values}
@@ -82,14 +82,36 @@ defmodule Lunixi.BankConnect.TransferRequest do
       else: Routes.fail!("BANK_TRANSFER_VALUE")
   end
 
+  @doc false
+  # A receiver or recipient name: 2–140 characters, trimmed.
+  def name(value) do
+    name = required_text(value)
+
+    if length(String.codepoints(name)) in Values.receiver_name_length(),
+      do: name,
+      else: Routes.fail!("BANK_TRANSFER_VALUE")
+  end
+
+  @doc false
+  # A saved recipient nickname: a string of at most 64 characters, trimmed ("" is kept).
+  def nickname(value) do
+    text = if is_binary(value), do: String.trim(value)
+
+    if is_binary(text) and length(String.codepoints(text)) <= Values.recipient_nickname_max(),
+      do: text,
+      else: Routes.fail!("BANK_TRANSFER_VALUE")
+  end
+
+  @doc false
+  # A trimmed, non-empty string.
+  def required_text(value) do
+    text = if is_binary(value), do: String.trim(value)
+    if text in [nil, ""], do: Routes.fail!("BANK_TRANSFER_VALUE"), else: text
+  end
+
   defp trim_required(body, route) do
     Enum.reduce(route.required -- product().amount_fields, body, fn key, body ->
       Map.put(body, key, required_text(body[key]))
     end)
-  end
-
-  defp required_text(value) do
-    text = if is_binary(value), do: String.trim(value)
-    if text in [nil, ""], do: Routes.fail!("BANK_TRANSFER_VALUE"), else: text
   end
 end

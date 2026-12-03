@@ -11,10 +11,12 @@ defmodule Lunixi.BankConnect do
   Connecting a bank and entering bank credentials happen in the Lunixi
   dashboard only; another organisation's or environment's record is 404.
 
-  Money movement lives in `Lunixi.BankConnect.Transfers` and
+  Money movement lives in `Lunixi.BankConnect.Transfers`,
+  `Lunixi.BankConnect.TransferRecipients` (saved recipients) and
   `Lunixi.BankConnect.Fx` (scope `bank-connect:transfer`, a key with an IP
   allowlist, a connection whose `capabilities` include `OUTGOING_TRANSFER` /
-  `FX_EXCHANGE`).
+  `FX_EXCHANGE`). The bank's merchant (POS) records are read with
+  `Lunixi.BankConnect.PosAccounts` on a connection with `POS_ACQUIRING`.
 
   Filters are maps or keyword lists with the gateway's camelCase names and
   are checked before anything is sent (`Lunixi.BankConnect.Values.filters/1`):
@@ -28,8 +30,9 @@ defmodule Lunixi.BankConnect do
 
   Answers are the envelope's `data`; lists return `{:ok, %Lunixi.Page{}}`
   (these lists never count rows) and the `iterate_*` functions stream every
-  page. Webhooks: `Lunixi.BankConnect.Events` (`bank_account.*`) and
-  `Lunixi.BankConnect.TransferEvents` (`bank_transfer.*`).
+  page. Webhooks: `Lunixi.BankConnect.Events` (`bank_account.*`),
+  `Lunixi.BankConnect.TransferEvents` (`bank_transfer.*`) and
+  `Lunixi.BankConnect.PosEvents` (`bank_pos.*`).
   """
 
   alias Lunixi.{Client, Page, Routes}

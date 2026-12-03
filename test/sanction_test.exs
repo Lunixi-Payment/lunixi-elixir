@@ -75,7 +75,7 @@ defmodule Lunixi.SanctionTest do
     client = start_client(fn _ -> {200, ~s({"status":"success","data":{}})} end)
 
     assert {:error, %Error{code: "SANCTION_FIELD"}} =
-             Sanction.screen_name(client, %{name: "Ada", nationality: "TR"})
+             Sanction.screen_name(client, %{name: "Ada", nickname: "Ada"})
 
     assert {:error, %Error{code: "SANCTION_REQUIRED"}} = Sanction.screen_name(client, %{name: ""})
 

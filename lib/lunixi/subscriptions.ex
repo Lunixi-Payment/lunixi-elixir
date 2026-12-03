@@ -50,8 +50,14 @@ defmodule Lunixi.Subscriptions do
   `paymentCardId`, `paymentMethodId`, `collectionMethod` (`AUTO_CHARGE`,
   `SEND_INVOICE`, `MANUAL`), `priceUpdatePolicy`, `entitlementPolicy`,
   `billingTimezone`, `startsAt`, `chargeOnCreate`, `billingCycleAnchorOverride`,
-  `skipTrial`, `metadata`. The key is required (argument or the request's
+  `skipTrial`, `metadata`, `routing`. The key is required (argument or the request's
   `idempotencyKey`; both given must agree, otherwise `IDEMPOTENCY_KEY_MISMATCH`).
+
+  `routing` (`Lunixi.Payment.RoutingPin`) is stored on the subscription and
+  sent with every period charge and retry. These charges run without the
+  buyer, so there is no 3D Secure step: a `STRICT` target that cannot charge
+  without it answers 422 `payment.routing.pin_not_eligible` and the charge is
+  not retried daily.
   """
   @spec create(client(), fields(), String.t() | nil) :: result()
   def create(client, request, key \\ nil) do
@@ -108,6 +114,79 @@ defmodule Lunixi.Subscriptions do
     end
   end
 
+  @doc """
+  Changes the routing pin of the subscription's charges
+  (`POST …/subscriptions/{id}/routing`). `routing` is a pin map (see
+  `Lunixi.Payment.RoutingPin.validate/1`) or `nil` to remove the pin (normal
+  routing); `reason:` (at most 500 characters) goes to the audit trail. The
+  block mark is cleared and an open invoice held by the old pin is charged
+  again in the next retry round. Answers the subscription; read its pin with
+  `routing/1`.
+  """
+  @spec update_routing(client(), String.t(), map() | nil, keyword()) :: result()
+  def update_routing(client, subscription_id, routing, options \\ []) do
+    with {:ok, body} <- update_routing_body(routing, Keyword.get(options, :reason)) do
+      invoke(client, "updateRouting",
+        params: %{"subscriptionId" => subscription_id},
+        body: body,
+        null_fields: ["routing"]
+      )
+    end
+  end
+
+  defp update_routing_body(routing, reason) do
+    with {:ok, pin} <-
+           if(is_nil(routing), do: {:ok, nil}, else: Lunixi.Payment.RoutingPin.validate(routing)) do
+      cond do
+        reason in [nil, ""] ->
+          {:ok, %{"routing" => pin}}
+
+        not is_binary(reason) or String.length(reason) > 500 ->
+          Lunixi.Error.invalid("SUBSCRIPTION_VALUE")
+
+        true ->
+          {:ok, %{"routing" => pin, "reason" => reason}}
+      end
+    end
+  end
+
+  @doc """
+  `routing` of a subscription with a pin (`Lunixi.Subscriptions.Values.routing_fields/0`):
+  `%{requested: pin, blocked: nil | %{code:, reason:, at:}}` (`requested` the
+  given fields of the pin; `blocked` set while the charges are stopped by the
+  pin). `nil` without a pin.
+  """
+  @spec routing(map() | nil) :: map() | nil
+  def routing(%{"data" => data}) when is_map(data), do: routing(data)
+
+  def routing(%{"routing" => %{} = routing}) do
+    blocked =
+      case routing["blocked"] do
+        %{} = block ->
+          %{code: text(block["code"]), reason: text(block["reason"]), at: text(block["at"])}
+
+        _ ->
+          nil
+      end
+
+    %{requested: routing_pin_of(routing["requested"]), blocked: blocked}
+  end
+
+  def routing(_), do: nil
+
+  @doc false
+  # The given fields of a pin map (`providerCode`, `credentialId`, `mode`).
+  def routing_pin_of(%{} = pin) do
+    pin
+    |> Map.take(Lunixi.Payment.RoutingPin.fields())
+    |> Map.filter(fn {_, value} -> is_binary(value) and value != "" end)
+  end
+
+  def routing_pin_of(_), do: %{}
+
+  defp text(value) when is_binary(value) and value != "", do: value
+  defp text(_), do: nil
+
   @doc "The audit trail of a subscription. Filters: `limit`, `pageToken`."
   @spec audit_logs(client(), String.t(), fields()) :: page()
   def audit_logs(client, subscription_id, filters \\ %{}),
@@ -153,7 +232,11 @@ defmodule Lunixi.Subscriptions do
 
     Enum.each(~w(chargeOnCreate skipTrial), &boolean!(body, &1))
     if not is_nil(body["metadata"]), do: plain_map!(body["metadata"])
-    {body, key}
+
+    case Lunixi.Payment.RoutingPin.field(body) do
+      {:ok, body} -> {body, key}
+      {:error, error} -> Routes.fail!(error.code)
+    end
   end
 
   defp cancel_body(options) do

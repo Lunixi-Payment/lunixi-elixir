@@ -14,8 +14,8 @@ defmodule Lunixi.Payment.Split do
 
   @statuses ~w(COMPOSING AUTHORIZING AWAITING_3DS AWAITING_ACTION AWAITING_CREDIT_APPROVAL AWAITING_REPLACEMENT_CARD AUTHORIZED CAPTURING COMPLETED COMPENSATING VOIDED FAILED RECONCILIATION_REQUIRED)
   @fields ~w(totalAmount currency ownerRef legs orderId ownerScope callbackUrl buyer billingAddress shippingAddress basketItems)
-  @leg_fields ~w(paymentMethod cardToken amount force3D installment installmentQuoteToken mobileBilling wallet promissoryNote)
-  @card_leg_only_fields ~w(cardToken force3D installmentQuoteToken)
+  @leg_fields ~w(paymentMethod cardToken card cardRewardSelection amount force3D installment installmentQuoteToken routing mobileBilling wallet promissoryNote)
+  @card_leg_only_fields ~w(cardToken card cardRewardSelection force3D installmentQuoteToken)
   @list_filters ~w(status currency createdFrom createdTo orderId ownerRef limit after)
   @iso_8601 ~r/\A\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?)?\z/
 
@@ -50,17 +50,52 @@ defmodule Lunixi.Payment.Split do
   defp basket_map(item), do: item
 
   @doc false
+  # The leg's blocks, then its `routing` (`Lunixi.Payment.RoutingPin`; a
+  # non-card leg's `providerCode` must equal `routing.providerCode`).
   def leg_blocks(leg) do
+    with :ok <- leg_method_blocks(leg), do: leg_routing(leg)
+  end
+
+  defp leg_routing(leg) do
+    method = leg["paymentMethod"]
+
+    opts =
+      if method in [nil, "", "CARD"] do
+        [payment_method: "CARD"]
+      else
+        name = leg |> Map.keys() |> Enum.find(&(&1 in Method.split_leg_block_fields()))
+        [payment_method: method, block_provider_code: get_in(leg, [name, "providerCode"])]
+      end
+
+    with {:ok, _} <- Lunixi.Payment.RoutingPin.field(leg, opts), do: :ok
+  end
+
+  defp leg_method_blocks(leg) do
     blocks = Method.block_fields()
     given = Enum.filter(blocks, &(not is_nil(leg[&1])))
     method = leg["paymentMethod"]
 
     cond do
       Enum.any?(given, &(&1 not in Method.split_leg_block_fields())) -> leg_error()
-      method in [nil, "", "CARD"] -> if given == [], do: :ok, else: leg_error()
+      method in [nil, "", "CARD"] -> if given == [], do: reward_leg(leg), else: leg_error()
       true -> method_leg(leg, method, given)
     end
   end
+
+  defp reward_leg(%{"cardRewardSelection" => selection} = leg) do
+    with %{"selectionId" => id, "amountMinor" => amount} <- selection,
+         true <- map_size(selection) == 2 and is_binary(id) and byte_size(id) == 36,
+         true <- Guards.money?(amount),
+         %{"cardNumber" => pan} <- leg["card"],
+         true <-
+           is_binary(pan) and pan != "" and is_nil(leg["cardToken"]) and leg["force3D"] != true do
+      :ok
+    else
+      _ -> leg_error()
+    end
+  end
+
+  defp reward_leg(_), do: :ok
 
   defp method_leg(leg, method, given) do
     with {:ok, name} <- Method.block_name(method),

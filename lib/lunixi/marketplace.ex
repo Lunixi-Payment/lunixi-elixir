@@ -69,6 +69,7 @@ defmodule Lunixi.Marketplace do
     with {:ok, body} <- intent_body(request),
          {:ok, body} <- Routes.checked(fn -> split_body(body, sellers, multi_seller_policy) end),
          :ok <- OrderDetails.validate(body, checkout_intent: true),
+         {:ok, body} <- Lunixi.Payment.RoutingPin.field(body),
          {:ok, response} <- call(client, "createCheckoutIntent", body: body, idempotency_key: key) do
       checkout_page(response)
     end
@@ -86,7 +87,8 @@ defmodule Lunixi.Marketplace do
   @spec charge_marketplace_card(client(), fields(), boolean(), String.t() | nil) :: response()
   def charge_marketplace_card(client, payload, three_ds \\ false, key \\ nil) do
     with {:ok, body} <- Routes.checked(fn -> charge_amount!(request_map(payload)) end),
-         :ok <- OrderDetails.validate(body) do
+         :ok <- OrderDetails.validate(body),
+         {:ok, body} <- Lunixi.Payment.RoutingPin.field(body, payment_method: "CARD") do
       route = if three_ds == true, do: "chargeMarketplaceCard3d", else: "chargeMarketplaceCard2d"
       call(client, route, body: body, idempotency_key: key)
     end

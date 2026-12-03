@@ -14,9 +14,9 @@ defmodule Lunixi.Payment.Method do
   @aliases %{"QR" => "QR_CODE"}
   @code_pattern ~r/\A[A-Z][A-Z0-9_]{0,31}\z/
 
-  @fields_without_blocks ~w(paymentMethod amount currency orderId paymentChannel paymentGroup callbackUrl locale description customerId preauth buyer shippingAddress billingAddress basketItems card installment installmentQuoteToken force3D metadata)
+  @fields_without_blocks ~w(paymentMethod amount currency orderId paymentChannel paymentGroup callbackUrl locale description customerId preauth buyer shippingAddress billingAddress basketItems card installment installmentQuoteToken force3D cardRewardSelection routing metadata)
   @block_fields ~w(mobileBilling wallet promissoryNote mealCard openBanking shoppingLoan bankTransfer)
-  @card_only_fields ~w(card installment installmentQuoteToken force3D)
+  @card_only_fields ~w(card installment installmentQuoteToken force3D cardRewardSelection)
   @confirm_fields ~w(otp consentAccepted fields)
   @split_leg_block_fields ~w(mobileBilling wallet promissoryNote)
   @shopping_loan_max_basket_items 100
@@ -92,6 +92,40 @@ defmodule Lunixi.Payment.ActionType do
   @doc "All action types."
   @spec all() :: [String.t()]
   def all, do: @values
+end
+
+defmodule Lunixi.Payment.PendingActionCode do
+  @moduledoc """
+  The envelope `code` of `Lunixi.Payments.void/3` on a `PROCESSING` payment
+  with an open request waiting for the buyer (Request to Pay approval, bank
+  transfer instruction, QR): the request is cancelled through the shared
+  cancellation. `cancelled` — closed, no money moved, the payment is
+  `FAILED`; `already_completed` — the buyer paid during the cancellation, the
+  payment is `CAPTURED`; `not_cancellable` — the provider does not withdraw
+  the request now (the buyer can reject it); `cancel_unconfirmed` — the
+  result is being verified, the payment is `NEEDS_RECONCILIATION`;
+  `not_open` / `busy` — nothing open / being processed, try again in a few
+  seconds. Follow the final result with `Lunixi.Payments.get/2` or the
+  webhook.
+  """
+  @codes [
+    cancelled: "payment.pending_action.cancelled",
+    already_completed: "payment.pending_action.already_completed",
+    not_cancellable: "payment.pending_action.not_cancellable",
+    cancel_unconfirmed: "payment.pending_action.cancel_unconfirmed",
+    not_open: "payment.pending_action.not_open",
+    busy: "payment.pending_action.busy"
+  ]
+
+  for {name, code} <- @codes do
+    @doc "`#{code}`."
+    @spec unquote(name)() :: String.t()
+    def unquote(name)(), do: unquote(code)
+  end
+
+  @doc "All codes."
+  @spec all() :: [String.t()]
+  def all, do: Keyword.values(@codes)
 end
 
 defmodule Lunixi.Payment.ProviderSelection do

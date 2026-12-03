@@ -60,6 +60,9 @@ defmodule Lunixi.Payment.Intent do
     :metadata,
     :settings,
     :enabled_installments,
+    # `Lunixi.Payment.RoutingPin`: pins the payment to a provider and/or one
+    # of your connections; written to the intent, never shown to the browser.
+    :routing,
     basket_items: []
   ]
 
@@ -69,6 +72,13 @@ defmodule Lunixi.Payment.Intent do
     if enabled_installments?(counts),
       do: validate(%{intent | enabled_installments: nil}),
       else: Lunixi.Error.invalid("ENABLED_INSTALLMENTS")
+  end
+
+  def validate(%__MODULE__{routing: routing} = intent) when not is_nil(routing) do
+    case Lunixi.Payment.RoutingPin.validate(routing) do
+      {:ok, _} -> validate(%{intent | routing: nil})
+      error -> error
+    end
   end
 
   def validate(%__MODULE__{} = intent) do
@@ -133,6 +143,12 @@ defmodule Lunixi.Payment.Intent do
 
   defp field_value(:basket_items, items), do: Enum.map(items, &Lunixi.Payment.BasketItem.to_map/1)
   defp field_value(:enabled_installments, counts), do: Enum.sort(counts)
+
+  defp field_value(:routing, pin) do
+    {:ok, pin} = Lunixi.Payment.RoutingPin.validate(pin)
+    pin
+  end
+
   defp field_value(_, value), do: value
 
   @doc false

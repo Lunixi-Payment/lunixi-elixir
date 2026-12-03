@@ -112,7 +112,9 @@ defmodule Lunixi.PaymentMethodsTest do
     assert Method.block_fields() ==
              ~w(mobileBilling wallet promissoryNote mealCard openBanking shoppingLoan bankTransfer)
 
-    assert Method.card_only_fields() == ~w(card installment installmentQuoteToken force3D)
+    assert Method.card_only_fields() ==
+             ~w(card installment installmentQuoteToken force3D cardRewardSelection)
+
     assert Method.confirm_fields() == ~w(otp consentAccepted fields)
     assert Method.split_leg_block_fields() == ~w(mobileBilling wallet promissoryNote)
     assert Method.shopping_loan_max_basket_items() == 100
@@ -824,5 +826,19 @@ defmodule Lunixi.PaymentMethodsTest do
     assert BankTransfer.instruction(otp) == nil
     assert BankTransfer.instruction(%{"paymentId" => "pay_1"}) == nil
     assert BankTransfer.instruction(nil) == nil
+  end
+
+  test "reward reads use signed transport and minor strings" do
+    client = start_client()
+    body = %{"orderId" => "rewards", "amount" => "10000", "currency" => "TRY"}
+    assert {:ok, _} = Payments.list_card_rewards(client, body)
+    assert_receive {:request, first}
+    assert first.path == "/api/v1/payments/direct/rewards/options"
+    assert_signed(first)
+    assert {:ok, _} = Payments.query_card_rewards(client, body)
+    assert_receive {:request, second}
+    assert second.path == "/api/v1/payments/direct/rewards/query"
+    assert_signed(second)
+    assert Jason.decode!(second.body)["amount"] == "10000"
   end
 end

@@ -86,8 +86,8 @@ Finansal mutasyonlar 16–128 boşluksuz yazdırılabilir ASCII anahtar ister. T
 | `Lunixi.PhysicalPos.*` değerleri | `Values`, `Events`, `CardData` |
 | `Lunixi.Payment.*` değerleri | `Method`, `ActionType`, `ProviderSelection`, `ProviderSelectionMode`, `PromissoryNote`, `BankTransfer`, `Events`, `PaymentLink` |
 | `Lunixi.Wallet` | `ping`; `Programs`, `EndUsers`, `Wallets`, `Deposits`, `Corporate`, `Fees`, `Transfers`, `Withdrawals`, `Operations`, `Topups`, `Payments`, `Qr`, `BulkPayouts` |
-| `Lunixi.BankConnect` | `list_banks`, `list_connections`, `get_connection`, `list_accounts`, `get_account`, `request_sync`, `list_balances`, `list_transactions`, `get_transaction`, `iterate_*`; `Transfers` (`list_purposes`, `create`, `list`, `get`), `Fx` (`list_rates`, `create_quote`, `create_order`, `list_orders`, `get_order`) |
-| `Lunixi.Sanction` | `screen_name`, `screen_wallet`, `screen_account`, `screen_transaction`, `screen_public_procurement_ban`, `screen_adverse_media`, `evaluate_behavioral_alert`, `list_screening_history`, `register_monitoring`, `list_monitoring_alerts`, `list_monitored_entities`, `list_monitoring_matches`, `get_dataset_freshness`, `search_entities`, `get_entity_profile`, `get_entity_graph`, `get_indirect_exposure`, `get_ownership_aggregation`, `list_blacklist_entries`, `iterate_*`, `clear_screening?` |
+| `Lunixi.BankConnect` | `list_banks`, `list_connections`, `get_connection`, `list_accounts`, `get_account`, `request_sync`, `list_balances`, `list_transactions`, `get_transaction`, `iterate_*`; `Transfers` (`list_purposes`, `preview`, `create`, `list`, `get`), `TransferRecipients` (`list`, `create`, `update`, `delete`), `Fx` (`list_rates`, `create_quote`, `create_order`, `list_orders`, `get_order`), `PosAccounts` (`list_accounts`, `get_account`, `list_terminals`, `list_transactions`, `list_statement`, `get_day_summary`, `request_sync`) |
+| `Lunixi.Sanction` | `screen_name`, `screen_wallet`, `screen_website`, `screen_account`, `screen_transaction`, `screen_public_procurement_ban`, `screen_adverse_media`, `evaluate_behavioral_alert`, `list_screening_history`, `register_monitoring`, `list_monitoring_alerts`, `list_monitored_entities`, `list_monitoring_matches`, `get_dataset_freshness`, `search_entities`, `get_entity_profile`, `get_entity_graph`, `get_indirect_exposure`, `get_ownership_aggregation`, `list_blacklist_entries`, `iterate_*`, `clear_screening?` |
 | `Lunixi.Insurance` | `list_products`, `search_products`, `list_reference_values`, `create_quote`, `get_quote`, `create_order`, `list_orders`, `get_order`, `bind_payment`, `confirm_payment`, `issue_policy`, `cancel_order`, `refund_premium`, `create_lead`, `list_leads`, `get_lead`, `get_policy_document`, `get_policy_receipt`, `get_policy_certificate`, `get_reconciliation_summary`, `list_reconciliation_orders`, `export_reconciliation`, `iterate_*`, `consent_from_quote`, `premium_basket_item` |
 | `Lunixi.Fraud` | `evaluate`, `record_event`, `record_batch`, `decisions`, `decision`, `latest_for_payment` |
 | `Lunixi.Subscriptions` | `create`, `get`, `list`, `cancel`, `pause`, `resume`, `change_plan`, `audit_logs`, `active?`, `terminal?`, `portal_url`; `Plans`, `Customers`, `Cards`, `Invoices`, `Portal`, `Products`, `Features`, `Addons`, `Usage`; `Values`, `Events` |
@@ -265,9 +265,26 @@ Para hareket ettiren veya kayıt oluşturan cüzdan yazımları sabit bir anahta
 
 Yaptırım taraması karar değil eşleşme döndürür. `Lunixi.Sanction.clear_screening?/1` yalnız hiçbir şey bulunmadıysa ve kapsam bildirildiği yerde `coverageStatus` değeri `COMPLETE` ise true döner; çalıştırılamayan tarama hata olarak döner, asla boş sonuç olarak dönmez.
 
+Ülke riski: isim taraması ayrıca `nationality`, `residenceCountry` (kişi) ve `registrationCountry` (kurum) alanlarını ISO 3166-1 alpha-2 kodla alır. Bu alanlar yalnız ülke riski listeleriyle karşılaştırılır, isim eşleştirmesini etkilemez. Yanıttaki `jurisdictionRisk` nesnesi `ruleVersion`, `status` (`ASSESSED`, `NO_COUNTRY`, `UNAVAILABLE`), `subjectCountries`, `matches`, `lists`, `effect` (`REVIEW`, `INFO`, `NONE`) ve `decisionRaised` alanlarını taşır. FATF karşı tedbir çağrısı listesindeki (`FATF_CALL_FOR_ACTION`) ülke "izin ver" kararını incelemeye çevirir (`REVIEW_HIGH_RISK_JURISDICTION`); FATF artırılmış izleme listesi (`FATF_INCREASED_MONITORING`) ve AB yüksek riskli üçüncü ülkeler (`EU_HIGH_RISK_THIRD_COUNTRIES`) yalnız bilgidir. Ülke tek başına engelleme üretmez. Kişi ya da kuruma uymayan alan ve geçersiz kod 400 `sanction.screen_name.failed` ile reddedilir (`details.issues[].code`: `FIELD_NOT_APPLICABLE_FOR_SUBJECT_TYPE`, `NATIONALITY_INVALID`, `RESIDENCE_COUNTRY_INVALID`, `REGISTRATION_COUNTRY_INVALID`). Toplu taramada satırlar ve sütun eşlemesi aynı üç alanı alır.
+
+```elixir
+{:ok, result} =
+  Lunixi.Sanction.screen_name(MyApp.Lunixi, %{name: "Customer Name", subjectType: "person", nationality: "TR"})
+
+# result["jurisdictionRisk"]: nil on older screenings; effect "REVIEW" | "INFO" | "NONE"
+{:ok, site} = Lunixi.Sanction.screen_website(MyApp.Lunixi, %{website: "https://www.example.com/path"},
+    idempotency_key: "site-check-cust-42"
+  )
+# site["domain"], site["hits"] (matchType in Lunixi.Sanction.Values.website_match_types/0), site["decision"]
+```
+
+Web sitesi taraması host'u kanonik biçimde listelerdeki web siteleriyle karşılaştırır: listelenen host'un kendisi (`EXACT_HOST`) ya da onun alt alan adı (`PARENT_DOMAIN`). Karar `review` ya da `allow` olur, engelleme yoktur. Webhook `sanction.monitoring.jurisdiction_risk_found`: izlediğiniz kişi ya da kurumun ülkesi FATF karşı tedbir çağrısı listesine girdi.
+
+İsim, cüzdan, web sitesi, hesap, işlem ve kamu ihalesi yasağı taramaları isteğe bağlı bir idempotency anahtarı alır; anahtar `Idempotency-Key` başlığıyla gider (boşluksuz 8–120 yazdırılabilir ASCII karakter; aksi hâlde 400 `sanction.idempotency_key.invalid`). Anahtar vermezseniz başlık gönderilmez. Toplu taramada tek tek okunan satır sonucu `jurisdictionRisk[]` (`field`, `country`, `listCode`, `listName`, `effect`, `listDate`) taşıyabilir; satır listesinde bu alan yoktur.
+
 Sigorta siparişleri, ödeme onayı, poliçe düzenleme, iptal, prim iadesi ve potansiyel müşteriler anahtar ister (8–200 yazdırılabilir ASCII karakter); teklif sepetini `paymentIntentId` veya `context.items` alanından alır, ikisinden birden değil. `consent_from_quote/2` sipariş onayını, `premium_basket_item/2` primi tahsil eden ödemenin prim satırını kurar. Poliçe dosyaları `Lunixi.Response.bytes` içinde PDF baytları olarak döner; mutabakat dışa aktarımı `%Lunixi.Insurance.ReconciliationExport{truncated, next_cursor, aborted}` değeridir.
 
-Webhook veri okuyucuları `Lunixi.Webhook.verify/3` ile doğrulanmış bir olay alır ve yalnız teslim edilen alanları döndürür: `Lunixi.BankConnect.Events.transaction_received/1`, `Lunixi.BankConnect.TransferEvents.data/1` (`bank_transfer.*`; `payment.bank_transfer.*` ödeme olayları değil), `Lunixi.Insurance.Events.order_data/1` ve `lead_data/1`.
+Webhook veri okuyucuları `Lunixi.Webhook.verify/3` ile doğrulanmış bir olay alır ve yalnız teslim edilen alanları döndürür: `Lunixi.BankConnect.Events.transaction_received/1`, `Lunixi.BankConnect.TransferEvents.data/1` (`bank_transfer.*`; `payment.bank_transfer.*` ödeme olayları değil), `Lunixi.BankConnect.PosEvents.data/1` (`bank_pos.day_closed`), `Lunixi.Insurance.Events.order_data/1` ve `lead_data/1`.
 
 ### Abonelik, KYC, kimlik ve pazaryeri
 

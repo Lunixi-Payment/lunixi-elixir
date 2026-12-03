@@ -28,7 +28,7 @@ defmodule Lunixi.Subscriptions.Values do
         idempotency_key: "required",
         required: ~w(customerId planId idempotencyKey),
         optional:
-          ~w(paymentCardId paymentMethodId collectionMethod priceUpdatePolicy entitlementPolicy billingTimezone startsAt chargeOnCreate billingCycleAnchorOverride skipTrial metadata)
+          ~w(paymentCardId paymentMethodId collectionMethod priceUpdatePolicy entitlementPolicy billingTimezone startsAt chargeOnCreate billingCycleAnchorOverride skipTrial metadata routing)
       }),
     "get" => route.("GET", "#{subs}/subscriptions/:subscriptionId", %{}),
     "list" => route.("GET", "#{subs}/subscriptions", %{query: ~w(customerId status) ++ cursor}),
@@ -48,6 +48,12 @@ defmodule Lunixi.Subscriptions.Values do
         idempotency_key: "optional",
         required: ~w(newPlanId),
         optional: ~w(behavior reason idempotencyKey)
+      }),
+    # `routing` nil removes the pin; the key is required (an empty body is 400).
+    "updateRouting" =>
+      route.("POST", "#{subs}/subscriptions/:subscriptionId/routing", %{
+        required: ~w(routing),
+        optional: ~w(reason)
       }),
     "auditLogs" =>
       route.("GET", "#{subs}/subscriptions/:subscriptionId/audit-logs", %{
@@ -226,6 +232,25 @@ defmodule Lunixi.Subscriptions.Values do
   @spec billing_rule_fields() :: [String.t()]
   def billing_rule_fields,
     do: ~w(frequency interval byMonthDay byWeekDay timezone lastDayOfMonthFix count)
+
+  @doc """
+  Fields of a subscription's `routing` (only on a subscription with a pin):
+  `requested` (the pin; a field not given is `nil`) and `blocked`.
+  """
+  @spec routing_fields() :: [String.t()]
+  def routing_fields, do: ~w(requested blocked)
+
+  @doc """
+  Fields of `routing.blocked`: `code` (`payment.routing.*`), `reason` (a
+  `Lunixi.Payment.RoutingPinReason` value or `nil`) and `at` (ISO 8601).
+  """
+  @spec routing_block_fields() :: [String.t()]
+  def routing_block_fields, do: ~w(code reason at)
+
+  @doc "Fields of the `subscription.routing_pin_blocked` event `data`."
+  @spec routing_pin_blocked_fields() :: [String.t()]
+  def routing_pin_blocked_fields,
+    do: ~w(subscriptionId invoiceId routing code reason blockedAt)
 
   @doc "The hosted customer portal; a portal link's `token` opens it (`Lunixi.Subscriptions.portal_url/2`)."
   @spec portal_hosted_base() :: String.t()

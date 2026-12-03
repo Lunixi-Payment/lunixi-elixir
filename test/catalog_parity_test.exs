@@ -14,7 +14,9 @@ defmodule Lunixi.CatalogParityTest do
   # An operation `a.b.name` is looked up in the module of `a.b`, then of `a`.
   @modules %{
     "payments" => Lunixi.Payments,
+    "payments.connections" => Lunixi.Payments.Connections,
     "fraud" => Lunixi.Fraud,
+    "fraud.ukClaims" => Lunixi.Fraud.UkClaims,
     "paymentLinks" => Lunixi.PaymentLinks,
     "reference" => Lunixi.Reference,
     "physicalPos" => Lunixi.PhysicalPos,
@@ -36,6 +38,8 @@ defmodule Lunixi.CatalogParityTest do
     "bankConnect" => Lunixi.BankConnect,
     "bankConnect.transfers" => Lunixi.BankConnect.Transfers,
     "bankConnect.fx" => Lunixi.BankConnect.Fx,
+    "bankConnect.transferRecipients" => Lunixi.BankConnect.TransferRecipients,
+    "bankConnect.posAccounts" => Lunixi.BankConnect.PosAccounts,
     "sanction" => Lunixi.Sanction,
     "insurance" => Lunixi.Insurance,
     "subscriptions" => Lunixi.Subscriptions,
@@ -64,6 +68,7 @@ defmodule Lunixi.CatalogParityTest do
     "method" => :method,
     "path" => :path,
     "idempotencyKey" => :idempotency_key,
+    "actorId" => :actor_id,
     "required" => :required,
     "optional" => :optional,
     "anyOf" => :any_of,
@@ -146,6 +151,30 @@ defmodule Lunixi.CatalogParityTest do
     end
   end
 
+  # ── Fraud ───────────────────────────────────────────────────────────────
+
+  if "fraud" in @missing, do: @tag(skip: @skip)
+
+  test "fraud: UK claim value sets and events" do
+    alias Lunixi.Fraud.{Events, UkClaimValues}
+
+    for {name, ours} <- [
+          {"UK_CLAIM_FIELDS", UkClaimValues.fields()},
+          {"UK_CLAIM_PAYMENT_FIELDS", UkClaimValues.payment_fields()},
+          {"UK_CLAIM_ROLES", UkClaimValues.roles()},
+          {"UK_CLAIM_PAYER_TYPES", UkClaimValues.payer_types()},
+          {"UK_CLAIM_REPORTED_BY", UkClaimValues.reported_by()},
+          {"UK_CLAIM_SCAM_TYPES", UkClaimValues.scam_types()},
+          {"UK_CLAIM_SCHEMES", UkClaimValues.schemes()},
+          {"UK_CLAIM_DEADLINE_KINDS", UkClaimValues.deadline_kinds()}
+        ] do
+      assert ours == group("fraud", name), name
+    end
+
+    assert Events.all() == group("fraud", "FRAUD_EVENT_TYPES")
+    assert_events(Events, "fraud", "FraudEvents")
+  end
+
   # ── Wallet ──────────────────────────────────────────────────────────────
 
   if "wallet" in @missing, do: @tag(skip: @skip)
@@ -176,7 +205,7 @@ defmodule Lunixi.CatalogParityTest do
   if "bank-connect" in @missing, do: @tag(skip: @skip)
 
   test "bank-connect: transfer routes, filters, patterns, value sets and events" do
-    alias Lunixi.BankConnect.{Events, TransferEvents, Values}
+    alias Lunixi.BankConnect.{Events, PosEvents, TransferEvents, Values}
     assert_routes(Values.transfer_routes(), group("bank-connect", "BANK_TRANSFER_ROUTES"))
 
     for {route, filters} <- Values.filters(),
@@ -194,6 +223,27 @@ defmodule Lunixi.CatalogParityTest do
 
     assert Values.payment_purpose_pattern() ==
              group("bank-connect", "BANK_TRANSFER_PAYMENT_PURPOSE_PATTERN")["$pattern"]
+
+    assert Values.pos_card_brand_pattern() ==
+             group("bank-connect", "BANK_POS_CARD_BRAND_PATTERN")["$pattern"]
+
+    for {route, filters} <- Values.pos_filters(),
+        do: assert(filters == group("bank-connect", "BANK_POS_FILTERS." <> route), route)
+
+    assert Values.receiver_fields() == group("bank-connect", "BANK_TRANSFER_RECEIVER_FIELDS")
+
+    for {name, ours} <- [
+          {"BankPosTransactionType", Values.pos_transaction_types()},
+          {"BankPosChannel", Values.pos_channels()},
+          {"BankPosTransactionSource", Values.pos_transaction_sources()},
+          {"BankPosRecordStatus", Values.pos_record_statuses()},
+          {"BankPosDayStatus", Values.pos_day_statuses()},
+          {"BankTransferArrival", Values.transfer_arrivals()},
+          {"BankFastStatus", Values.fast_statuses()},
+          {"BankTransferPreviewNote", Values.transfer_preview_notes()}
+        ] do
+      assert Enum.sort(ours) == enum_values("bank-connect", name), name
+    end
 
     for {name, ours} <- [
           {"BankConnectionStatus", Values.connection_statuses()},
@@ -216,6 +266,9 @@ defmodule Lunixi.CatalogParityTest do
     assert Events.pattern() == group("bank-connect", "BankConnectEvents")["ALL_EVENTS"]
     assert TransferEvents.all() == group("bank-connect", "BANK_TRANSFER_EVENT_TYPES")
     assert TransferEvents.pattern() == group("bank-connect", "BankTransferEvents")["ALL_EVENTS"]
+    assert PosEvents.all() == group("bank-connect", "BANK_POS_EVENT_TYPES")
+    assert PosEvents.pattern() == group("bank-connect", "BankPosEvents")["ALL_EVENTS"]
+    assert PosEvents.day_closed() == group("bank-connect", "BankPosEvents")["DAY_CLOSED"]
   end
 
   # ── Sanction ────────────────────────────────────────────────────────────
@@ -307,6 +360,13 @@ defmodule Lunixi.CatalogParityTest do
     assert Values.active_states() == group("subscriptions", "SUBSCRIPTION_ACTIVE_STATES")
     assert Values.terminal_states() == group("subscriptions", "SUBSCRIPTION_TERMINAL_STATES")
     assert Values.collection_methods() == group("subscriptions", "CollectionMethod.ALL")
+    assert Values.routing_fields() == group("subscriptions", "SUBSCRIPTION_ROUTING_FIELDS")
+
+    assert Values.routing_block_fields() ==
+             group("subscriptions", "SUBSCRIPTION_ROUTING_BLOCK_FIELDS")
+
+    assert Values.routing_pin_blocked_fields() ==
+             group("subscriptions", "SUBSCRIPTION_ROUTING_PIN_BLOCKED_FIELDS")
 
     for {name, ours} <- [
           {"SubscriptionStatus", Values.statuses()},

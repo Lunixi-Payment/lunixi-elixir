@@ -23,7 +23,8 @@ defmodule Lunixi.Sanction.Values do
       screening: true,
       required: ~w(name),
       optional:
-        ~w(subjectType country dateOfBirth identifiers riskDomains mode threshold customerReference)
+        ~w(subjectType country dateOfBirth identifiers riskDomains mode threshold customerReference
+           nationality residenceCountry registrationCountry)
     },
     "screenWallet" => %{
       method: "POST",
@@ -31,6 +32,13 @@ defmodule Lunixi.Sanction.Values do
       screening: true,
       required: ~w(walletAddress),
       optional: ~w(chain mode customerReference)
+    },
+    "screenWebsite" => %{
+      method: "POST",
+      path: "/api/v1/sanction/screening/website",
+      screening: true,
+      required: ~w(website),
+      optional: ~w(customerReference)
     },
     "screenAccount" => %{
       method: "POST",
@@ -144,6 +152,122 @@ defmodule Lunixi.Sanction.Values do
       path: "/api/v1/sanction/blacklist",
       screening: false,
       query: ~w(limit cursor)
+    },
+    # Bulk screening: writes need sanction:batch_screen and X-Actor-Id
+    # (`actor_id: true`), reads sanction:batch_view.
+    "listCatalog" => %{
+      method: "GET",
+      path: "/api/v1/sanction/lists",
+      screening: false,
+      query: ~w(riskDomain)
+    },
+    "createBatch" => %{
+      method: "POST",
+      path: "/api/v1/sanction/batches",
+      screening: false,
+      actor_id: true,
+      idempotency_key: true,
+      required: ~w(name),
+      optional: ~w(retentionDays defaultSubjectType listScope headlineGroups)
+    },
+    "createBatchUploadSession" => %{
+      method: "POST",
+      path: "/api/v1/sanction/batches/:batchId/upload-session",
+      screening: false,
+      actor_id: true,
+      required: ~w(fileName contentType bytes sha256),
+      optional: []
+    },
+    "completeBatchUpload" => %{
+      method: "POST",
+      path: "/api/v1/sanction/batches/:batchId/upload-complete",
+      screening: false,
+      actor_id: true,
+      required: ~w(uploadId parts),
+      optional: []
+    },
+    "appendBatchRows" => %{
+      method: "POST",
+      path: "/api/v1/sanction/batches/:batchId/rows",
+      screening: false,
+      actor_id: true,
+      required: ~w(chunkNo rows),
+      optional: []
+    },
+    "setBatchColumnMapping" => %{
+      method: "POST",
+      path: "/api/v1/sanction/batches/:batchId/column-mapping",
+      screening: false,
+      actor_id: true,
+      required: ~w(mapping),
+      optional: ~w(defaultSubjectType)
+    },
+    "getBatchValidation" => %{
+      method: "GET",
+      path: "/api/v1/sanction/batches/:batchId/validation",
+      screening: false
+    },
+    "getBatchEstimate" => %{
+      method: "GET",
+      path: "/api/v1/sanction/batches/:batchId/estimate",
+      screening: false
+    },
+    "submitBatch" => %{
+      method: "POST",
+      path: "/api/v1/sanction/batches/:batchId/submit",
+      screening: false,
+      actor_id: true,
+      required: ~w(confirmEstimate estimateAmountMinor),
+      optional: []
+    },
+    "cancelBatch" => %{
+      method: "POST",
+      path: "/api/v1/sanction/batches/:batchId/cancel",
+      screening: false,
+      actor_id: true,
+      required: [],
+      optional: ~w(reason)
+    },
+    "listBatches" => %{
+      method: "GET",
+      path: "/api/v1/sanction/batches",
+      screening: false,
+      query: ~w(limit cursor status)
+    },
+    "getBatch" => %{
+      method: "GET",
+      path: "/api/v1/sanction/batches/:batchId",
+      screening: false
+    },
+    "listBatchResults" => %{
+      method: "GET",
+      path: "/api/v1/sanction/batches/:batchId/results",
+      screening: false,
+      query: ~w(limit cursor decision tier group listId basis customerReference status)
+    },
+    "getBatchResultRow" => %{
+      method: "GET",
+      path: "/api/v1/sanction/batches/:batchId/results/:rowNo",
+      screening: false
+    },
+    "getBatchReportUrl" => %{
+      method: "GET",
+      path: "/api/v1/sanction/batches/:batchId/reports/:format",
+      screening: false,
+      query: ~w(lang)
+    },
+    "eraseBatch" => %{
+      method: "DELETE",
+      path: "/api/v1/sanction/batches/:batchId",
+      screening: false,
+      actor_id: true,
+      required: [],
+      optional: ~w(reason)
+    },
+    "getBatchErasureCertificate" => %{
+      method: "GET",
+      path: "/api/v1/sanction/batches/:batchId/erasure-certificate",
+      screening: false
     }
   }
 
@@ -156,6 +280,13 @@ defmodule Lunixi.Sanction.Values do
     "screenTransaction.accounts" => %{
       required: ~w(accountType value),
       optional: ~w(role providerCode chain)
+    },
+    "createBatch.headlineGroups" => %{required: ~w(id listIds), optional: ~w(labelTr labelEn)},
+    "completeBatchUpload.parts" => %{required: ~w(partNo etag), optional: []},
+    "appendBatchRows.rows" => %{
+      required: ~w(name),
+      optional:
+        ~w(subjectType dateOfBirth country identifiers customerReference nationality residenceCountry registrationCountry)
     }
   }
 
@@ -170,7 +301,11 @@ defmodule Lunixi.Sanction.Values do
     "screenName.subjectType" => @subject_types,
     "screenWallet.mode" => @wallet_screen_modes,
     "registerMonitoring.subjectType" => @subject_types,
-    "registerMonitoring.riskDomainScope" => @risk_domains
+    "registerMonitoring.riskDomainScope" => @risk_domains,
+    "createBatch.defaultSubjectType" => @subject_types,
+    # A row's subject type; the gateway checks it (listed for the catalog).
+    "appendBatchRows.rows.subjectType" => @subject_types,
+    "setBatchColumnMapping.defaultSubjectType" => @subject_types
   }
 
   @doc "Every sanction route by name."
@@ -217,6 +352,63 @@ defmodule Lunixi.Sanction.Values do
   @doc "`exact`, `probable`, `possible`."
   @spec hit_types() :: [String.t()]
   def hit_types, do: ~w(exact probable possible)
+
+  @doc """
+  Why a screening's coverage is not `COMPLETE` (`coverageReasons`).
+  `JURISDICTION_LISTS_UNAVAILABLE` is informational: the country risk lists
+  could not be read, so the country was not assessed; the name result and
+  `coverageStatus` are unchanged.
+  """
+  @spec coverage_reasons() :: [String.t()]
+  def coverage_reasons,
+    do:
+      ~w(NO_APPLICABLE_DOMAIN DOMAIN_NOT_PUBLISHED DATASET_NOT_PUBLISHED JURISDICTION_LISTS_UNAVAILABLE)
+
+  @doc """
+  Country risk lists of name screening (`jurisdictionRisk`). The subject's
+  countries (`country`, `nationality`, `residenceCountry`,
+  `registrationCountry`) are compared with each list one by one.
+  `FATF_CALL_FOR_ACTION` (effect `REVIEW`) turns an allow into a review;
+  `FATF_INCREASED_MONITORING` and `EU_HIGH_RISK_THIRD_COUNTRIES` (EU Delegated
+  Regulation 2016/1675) are information only (`INFO`). A country never blocks
+  on its own.
+  """
+  @spec jurisdiction_list_codes() :: [String.t()]
+  def jurisdiction_list_codes,
+    do: ~w(FATF_CALL_FOR_ACTION FATF_INCREASED_MONITORING EU_HIGH_RISK_THIRD_COUNTRIES)
+
+  @doc "Effect of a country risk match: `REVIEW`, `INFO`; `jurisdictionRisk.effect` is `NONE` without a match."
+  @spec jurisdiction_risk_effects() :: [String.t()]
+  def jurisdiction_risk_effects, do: ~w(REVIEW INFO NONE)
+
+  @doc "`jurisdictionRisk.status`: `ASSESSED`, `NO_COUNTRY` (none given), `UNAVAILABLE` (lists not read)."
+  @spec jurisdiction_risk_statuses() :: [String.t()]
+  def jurisdiction_risk_statuses, do: ~w(ASSESSED NO_COUNTRY UNAVAILABLE)
+
+  @doc """
+  Why a website hit matched (`hits[].matchType`): the listed host itself
+  (`EXACT_HOST`, score 100) or a subdomain of it (`PARENT_DOMAIN`, score 80).
+  """
+  @spec website_match_types() :: [String.t()]
+  def website_match_types, do: ~w(EXACT_HOST PARENT_DOMAIN)
+
+  @doc """
+  Bulk screening job states: `DRAFT → UPLOADED → VALIDATING → VALIDATED →
+  QUEUED → RUNNING → REPORTING → COMPLETED`, or `FAILED` (`failureCode`),
+  `CANCELLED`, `ERASED`.
+  """
+  @spec batch_statuses() :: [String.t()]
+  def batch_statuses,
+    do:
+      ~w(DRAFT UPLOADED VALIDATING VALIDATED QUEUED RUNNING REPORTING COMPLETED FAILED CANCELLED ERASED)
+
+  @doc "Bulk screening report formats; `pdf` takes the language from `lang`, then Turkish."
+  @spec batch_report_formats() :: [String.t()]
+  def batch_report_formats, do: ~w(pdf pdf_tr pdf_en xlsx csv)
+
+  @doc "Bulk screening row and hit decisions: `block`, `review`, `allow`."
+  @spec batch_decisions() :: [String.t()]
+  def batch_decisions, do: ~w(block review allow)
 
   @doc """
   Whether a screening answer (the `data` a screening function returned)

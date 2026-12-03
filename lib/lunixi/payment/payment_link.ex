@@ -18,6 +18,7 @@ defmodule Lunixi.Payment.PaymentLink do
   @states ~w(ACTIVE PAUSED COMPLETED EXPIRED DEACTIVATED TAKEN_DOWN)
   @attempt_states ~w(OPEN BOUND SUCCEEDED FAILED EXPIRED ABANDONED NEEDS_REVIEW)
   @environments ~w(TEST LIVE)
+  @create_only_fields ~w(environment)
   @buyer_field_requirements ~w(REQUIRED)
   @custom_field_types ~w(TEXT NUMBER EMAIL PHONE DATE SELECT CHECKBOX TCKN VKN)
   @button_labels ~w(PAY DONATE BUY BOOK)
@@ -67,7 +68,18 @@ defmodule Lunixi.Payment.PaymentLink do
   @doc "Declared types of a link image; SVG is never accepted."
   def image_content_types, do: @image_content_types
 
-  @doc "Every field of a link definition; create also takes `environment`, update `expectedRowVersion`."
+  @doc """
+  Fields a create body takes besides `spec_fields/0`: `environment`. An update
+  does not take it. The routing pin of a link is `checkout["routing"]` (a
+  `Lunixi.Payment.RoutingPin` map; create and update): every payment of the
+  link is charged with it. The connection must be in the link's environment
+  (otherwise 400 `payment.routing.pin_mismatch`, `details.mismatch`
+  `ENVIRONMENT`); a target in maintenance or inactive does not stop the link
+  (a `STRICT` pin is checked when the buyer pays).
+  """
+  def create_only_fields, do: @create_only_fields
+
+  @doc "Every field of a link definition; create also takes `create_only_fields/0`, update `expectedRowVersion`."
   def spec_fields, do: @spec_fields
   @doc "Fields fixed at creation; an update that names one is refused before any request."
   def immutable_fields, do: @immutable_fields
@@ -88,7 +100,7 @@ defmodule Lunixi.Payment.PaymentLink do
   @doc false
   def create_body(body) when is_map(body) and not is_struct(body) do
     cond do
-      not known?(body, ["environment" | @spec_fields]) ->
+      not known?(body, @create_only_fields ++ @spec_fields) ->
         Error.invalid("PAYMENT_LINK_FIELD")
 
       not Enum.all?(~w(usage amountMode currency title), &text?(body[&1])) ->
@@ -98,7 +110,7 @@ defmodule Lunixi.Payment.PaymentLink do
         Error.invalid("PAYMENT_LINK_VALUE")
 
       true ->
-        spec_body(body)
+        with {:ok, body} <- checkout_routing(body), do: spec_body(body)
     end
   end
 
@@ -110,11 +122,19 @@ defmodule Lunixi.Payment.PaymentLink do
       changes == %{} -> Error.invalid("PAYMENT_LINK_CHANGES")
       Enum.any?(@immutable_fields, &Map.has_key?(changes, &1)) -> Error.invalid("IMMUTABLE_FIELD")
       not known?(changes, @spec_fields) -> Error.invalid("PAYMENT_LINK_FIELD")
-      true -> spec_body(changes)
+      true -> with {:ok, changes} <- checkout_routing(changes), do: spec_body(changes)
     end
   end
 
   def update_body(_), do: Error.invalid("PAYMENT_LINK_CHANGES")
+
+  # `checkout["routing"]`, when given, is a routing pin (`routing` is not a top-level link field).
+  defp checkout_routing(%{"checkout" => %{} = checkout} = body) when not is_struct(checkout) do
+    with {:ok, checkout} <- Lunixi.Payment.RoutingPin.field(checkout),
+         do: {:ok, Map.put(body, "checkout", checkout)}
+  end
+
+  defp checkout_routing(body), do: {:ok, body}
 
   defp spec_body(body) do
     checks = [

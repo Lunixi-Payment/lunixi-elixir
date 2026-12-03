@@ -3,8 +3,9 @@ defmodule Lunixi.BankConnect.Values do
   Bank-connect value sets, read filters and the transfer / FX route table
   (`/api/v1/bank-connect`).
 
-  `filters/1` lists the query filters each read accepts and
-  `transfer_routes/0` describes the transfer and exchange routes (method,
+  `filters/1` lists the query filters each read accepts, `pos_filters/1`
+  those of the POS account lists, and `transfer_routes/0` describes the
+  transfer, saved recipient and exchange routes (method,
   path, `Idempotency-Key` rule, body and query fields); both are the same
   as in the other Lunixi SDKs and the shared catalog, and every call is
   checked against them before anything is sent (the gateway rejects an
@@ -20,6 +21,14 @@ defmodule Lunixi.BankConnect.Values do
       ~w(limit cursor accountId bookedFrom bookedTo direction minAmountMinor maxAmountMinor canonicalType)
   }
 
+  @pos_filters %{
+    "listPosAccounts" => ~w(limit cursor connectionId),
+    "listPosTerminals" => ~w(limit cursor),
+    "listPosTransactions" =>
+      ~w(limit cursor terminalId from to type cardBrand minAmountMinor maxAmountMinor provisional),
+    "listPosStatement" => ~w(limit cursor terminalId from to)
+  }
+
   @transfer_routes %{
     "listTransferPurposes" => %{
       method: "GET",
@@ -27,12 +36,20 @@ defmodule Lunixi.BankConnect.Values do
       idempotency_key: false,
       query: ~w(connectionId)
     },
+    "previewTransfer" => %{
+      method: "POST",
+      path: "/api/v1/bank-connect/transfers/preview",
+      idempotency_key: false,
+      required: ~w(accountId amountMinor),
+      optional: ~w(receiverIban recipientId receiverAccountId currency)
+    },
     "createTransfer" => %{
       method: "POST",
       path: "/api/v1/bank-connect/transfers",
       idempotency_key: true,
-      required: ~w(accountId receiverIban receiverName amountMinor),
-      optional: ~w(currency paymentPurpose description)
+      required: ~w(accountId amountMinor),
+      optional:
+        ~w(receiverIban recipientId receiverAccountId receiverName currency paymentPurpose description saveRecipient)
     },
     "listTransfers" => %{
       method: "GET",
@@ -75,6 +92,31 @@ defmodule Lunixi.BankConnect.Values do
       method: "GET",
       path: "/api/v1/bank-connect/fx/orders/:orderId",
       idempotency_key: false
+    },
+    "listTransferRecipients" => %{
+      method: "GET",
+      path: "/api/v1/bank-connect/transfer-recipients",
+      idempotency_key: false,
+      query: ~w(limit cursor q)
+    },
+    "createTransferRecipient" => %{
+      method: "POST",
+      path: "/api/v1/bank-connect/transfer-recipients",
+      idempotency_key: false,
+      required: ~w(iban name),
+      optional: ~w(nickname)
+    },
+    "updateTransferRecipient" => %{
+      method: "PATCH",
+      path: "/api/v1/bank-connect/transfer-recipients/:recipientId",
+      idempotency_key: false,
+      required: [],
+      optional: ~w(name nickname)
+    },
+    "deleteTransferRecipient" => %{
+      method: "DELETE",
+      path: "/api/v1/bank-connect/transfer-recipients/:recipientId",
+      idempotency_key: false
     }
   }
 
@@ -86,12 +128,22 @@ defmodule Lunixi.BankConnect.Values do
   @spec filters(String.t()) :: [String.t()]
   def filters(route), do: Map.fetch!(@filters, route)
 
+  @doc "Query filters of each POS account list: `listPosAccounts`, `listPosTerminals`, `listPosTransactions`, `listPosStatement`."
+  @spec pos_filters() :: %{String.t() => [String.t()]}
+  def pos_filters, do: @pos_filters
+
+  @doc "The filters of one POS account list."
+  @spec pos_filters(String.t()) :: [String.t()]
+  def pos_filters(route), do: Map.fetch!(@pos_filters, route)
+
   @doc """
-  Transfer and exchange routes by name: `listTransferPurposes`,
-  `createTransfer`, `listTransfers`, `getTransfer`, `listFxRates`,
-  `createFxQuote`, `createFxOrder`, `listFxOrders`, `getFxOrder`.
-  Every route needs the `bank-connect:transfer` scope and a key with an IP
-  allowlist.
+  Transfer, saved recipient and exchange routes by name:
+  `listTransferPurposes`, `previewTransfer`, `createTransfer`,
+  `listTransfers`, `getTransfer`, `listFxRates`, `createFxQuote`,
+  `createFxOrder`, `listFxOrders`, `getFxOrder`, `listTransferRecipients`,
+  `createTransferRecipient`, `updateTransferRecipient`,
+  `deleteTransferRecipient`. Every route needs the `bank-connect:transfer`
+  scope and a key with an IP allowlist.
   """
   @spec transfer_routes() :: %{String.t() => map()}
   def transfer_routes, do: @transfer_routes
@@ -132,6 +184,26 @@ defmodule Lunixi.BankConnect.Values do
   @spec iban_max() :: pos_integer()
   def iban_max, do: 42
 
+  @doc "The receiver of a transfer or a preview: exactly one of `receiverIban`, `recipientId`, `receiverAccountId`."
+  @spec receiver_fields() :: [String.t()]
+  def receiver_fields, do: ~w(receiverIban recipientId receiverAccountId)
+
+  @doc "Longest saved recipient `nickname` (characters)."
+  @spec recipient_nickname_max() :: pos_integer()
+  def recipient_nickname_max, do: 64
+
+  @doc "Longest `q` of `Lunixi.BankConnect.TransferRecipients.list/2` (characters)."
+  @spec recipient_search_max() :: pos_integer()
+  def recipient_search_max, do: 64
+
+  @doc "Widest `from` … `to` window of one POS transaction request, in days."
+  @spec pos_transaction_range_max_days() :: pos_integer()
+  def pos_transaction_range_max_days, do: 92
+
+  @doc "Card brands the POS transaction filter takes (the gateway accepts 1–16 letters)."
+  @spec pos_card_brand_pattern() :: String.t()
+  def pos_card_brand_pattern, do: "^[A-Za-z]{1,16}$"
+
   @doc """
   Connection statuses. Data is read only while a connection is `ACTIVE` or
   `DEGRADED` (the last reads from the bank failed; see the account's
@@ -159,9 +231,14 @@ defmodule Lunixi.BankConnect.Values do
   @spec availabilities() :: [String.t()]
   def availabilities, do: ~w(AVAILABLE COMING_SOON)
 
-  @doc "What a bank or a connection offers; `OUTGOING_TRANSFER` and `FX_EXCHANGE` open transfers and exchange."
+  @doc """
+  What a bank or a connection offers; `OUTGOING_TRANSFER` and `FX_EXCHANGE`
+  open transfers and exchange, `POS_ACQUIRING` the bank's merchant (POS)
+  records (`Lunixi.BankConnect.PosAccounts`; it cannot be turned off).
+  """
   @spec capabilities() :: [String.t()]
-  def capabilities, do: ~w(ACCOUNT_LIST BALANCE TRANSACTIONS OUTGOING_TRANSFER FX_EXCHANGE)
+  def capabilities,
+    do: ~w(ACCOUNT_LIST BALANCE TRANSACTIONS OUTGOING_TRANSFER FX_EXCHANGE POS_ACQUIRING)
 
   @doc "`request_sync/2` answers: `QUEUED` (now or already waiting), `SCHEDULED` (at `scheduledAt`)."
   @spec sync_statuses() :: [String.t()]
@@ -180,6 +257,20 @@ defmodule Lunixi.BankConnect.Values do
   @spec transfer_rails() :: [String.t()]
   def transfer_rails, do: ~w(INTERNAL INTRABANK FAST EFT UNKNOWN)
 
+  @doc "When a previewed transfer arrives: `INSTANT` (internal, same bank, FAST), `BANK_HOURS` (EFT), `UNKNOWN`."
+  @spec transfer_arrivals() :: [String.t()]
+  def transfer_arrivals, do: ~w(INSTANT BANK_HOURS UNKNOWN)
+
+  @doc "The receiving bank's FAST status in a route preview; `UNKNOWN` means EFT is used (safe default)."
+  @spec fast_statuses() :: [String.t()]
+  def fast_statuses, do: ~w(ACTIVE NOT_PARTICIPANT OUT_OF_SERVICE UNKNOWN)
+
+  @doc "Machine codes in a route preview's `notes`; they explain why a route was chosen."
+  @spec transfer_preview_notes() :: [String.t()]
+  def transfer_preview_notes,
+    do:
+      ~w(own_account_internal own_account_other_connection own_account_currency_mismatch fast_limit_exceeded fast_receiver_not_participant fast_receiver_out_of_service fast_participants_unknown fast_sender_identity_missing eft_large_amount_description_required)
+
   @doc "Where a transfer or exchange order was started: `PANEL`, `API`."
   @spec initiated_via() :: [String.t()]
   def initiated_via, do: ~w(PANEL API)
@@ -191,4 +282,25 @@ defmodule Lunixi.BankConnect.Values do
   @doc "Which amount of a quote you fixed: `SOURCE` (sell) or `TARGET` (buy)."
   @spec fx_requested_sides() :: [String.t()]
   def fx_requested_sides, do: ~w(SOURCE TARGET)
+
+  @doc "Type of a POS transaction in the bank's records; the amount is positive, the direction comes from the type."
+  @spec pos_transaction_types() :: [String.t()]
+  def pos_transaction_types,
+    do: ~w(SALE INSTALLMENT_SALE REFUND VOID PREAUTH_CLOSE BONUS_SALE OTHER)
+
+  @doc "POS channel: `CARD_PRESENT`, `ECOMMERCE`, `MOTO` (mail/telephone order), `UNKNOWN`."
+  @spec pos_channels() :: [String.t()]
+  def pos_channels, do: ~w(CARD_PRESENT ECOMMERCE MOTO UNKNOWN)
+
+  @doc "`DAILY`: intraday (provisional). `END_OF_DAY`: the bank's final record. `FORWARD`: forward value date list."
+  @spec pos_transaction_sources() :: [String.t()]
+  def pos_transaction_sources, do: ~w(DAILY END_OF_DAY FORWARD)
+
+  @doc "POS account and terminal status; `MISSING`: not in the bank's latest list (the record is kept)."
+  @spec pos_record_statuses() :: [String.t()]
+  def pos_record_statuses, do: ~w(ACTIVE MISSING)
+
+  @doc "End-of-day read status of one POS account day: `PENDING`, `COMPLETE`, `FAILED`."
+  @spec pos_day_statuses() :: [String.t()]
+  def pos_day_statuses, do: ~w(PENDING COMPLETE FAILED)
 end

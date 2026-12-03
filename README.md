@@ -122,8 +122,8 @@ A token, browser completion, HTTP success or `AUTHORIZED` status is **not proof 
 | `Lunixi.PhysicalPos.*` values | `Values`, `Events`, `CardData` |
 | `Lunixi.Payment.*` values | `Method`, `ActionType`, `ProviderSelection`, `ProviderSelectionMode`, `PromissoryNote`, `BankTransfer`, `Events`, `PaymentLink` |
 | `Lunixi.Wallet` | `ping`; `Programs`, `EndUsers`, `Wallets`, `Deposits`, `Corporate`, `Fees`, `Transfers`, `Withdrawals`, `Operations`, `Topups`, `Payments`, `Qr`, `BulkPayouts` |
-| `Lunixi.BankConnect` | `list_banks`, `list_connections`, `get_connection`, `list_accounts`, `get_account`, `request_sync`, `list_balances`, `list_transactions`, `get_transaction`, `iterate_*`; `Transfers` (`list_purposes`, `create`, `list`, `get`), `Fx` (`list_rates`, `create_quote`, `create_order`, `list_orders`, `get_order`) |
-| `Lunixi.Sanction` | `screen_name`, `screen_wallet`, `screen_account`, `screen_transaction`, `screen_public_procurement_ban`, `screen_adverse_media`, `evaluate_behavioral_alert`, `list_screening_history`, `register_monitoring`, `list_monitoring_alerts`, `list_monitored_entities`, `list_monitoring_matches`, `get_dataset_freshness`, `search_entities`, `get_entity_profile`, `get_entity_graph`, `get_indirect_exposure`, `get_ownership_aggregation`, `list_blacklist_entries`, `iterate_*`, `clear_screening?` |
+| `Lunixi.BankConnect` | `list_banks`, `list_connections`, `get_connection`, `list_accounts`, `get_account`, `request_sync`, `list_balances`, `list_transactions`, `get_transaction`, `iterate_*`; `Transfers` (`list_purposes`, `preview`, `create`, `list`, `get`), `TransferRecipients` (`list`, `create`, `update`, `delete`), `Fx` (`list_rates`, `create_quote`, `create_order`, `list_orders`, `get_order`), `PosAccounts` (`list_accounts`, `get_account`, `list_terminals`, `list_transactions`, `list_statement`, `get_day_summary`, `request_sync`) |
+| `Lunixi.Sanction` | `screen_name`, `screen_wallet`, `screen_website`, `screen_account`, `screen_transaction`, `screen_public_procurement_ban`, `screen_adverse_media`, `evaluate_behavioral_alert`, `list_screening_history`, `register_monitoring`, `list_monitoring_alerts`, `list_monitored_entities`, `list_monitoring_matches`, `get_dataset_freshness`, `search_entities`, `get_entity_profile`, `get_entity_graph`, `get_indirect_exposure`, `get_ownership_aggregation`, `list_blacklist_entries`, `iterate_*`, `clear_screening?` |
 | `Lunixi.Insurance` | `list_products`, `search_products`, `list_reference_values`, `create_quote`, `get_quote`, `create_order`, `list_orders`, `get_order`, `bind_payment`, `confirm_payment`, `issue_policy`, `cancel_order`, `refund_premium`, `create_lead`, `list_leads`, `get_lead`, `get_policy_document`, `get_policy_receipt`, `get_policy_certificate`, `get_reconciliation_summary`, `list_reconciliation_orders`, `export_reconciliation`, `iterate_*`, `consent_from_quote`, `premium_basket_item` |
 | `Lunixi.Fraud` | `evaluate`, `record_event`, `record_batch`, `decisions`, `decision`, `latest_for_payment` |
 | `Lunixi.Subscriptions` | `create`, `get`, `list`, `cancel`, `pause`, `resume`, `change_plan`, `audit_logs`, `active?`, `terminal?`, `portal_url`; `Plans`, `Customers`, `Cards`, `Invoices`, `Portal`, `Products`, `Features`, `Addons`, `Usage`; `Values`, `Events` |
@@ -309,9 +309,26 @@ Wallet writes that move money or create records require a stable key (1–128 pr
 
 Sanction screening returns matches, not verdicts. `Lunixi.Sanction.clear_screening?/1` is true only when nothing was found and, where coverage is reported, `coverageStatus` is `COMPLETE`; a screening that could not run is an error, never an empty result.
 
+Country risk: name screening also takes `nationality`, `residenceCountry` (a person) and `registrationCountry` (an organization), ISO 3166-1 alpha-2, compared only with the country risk lists and never read by name matching. The answer's `jurisdictionRisk` holds `ruleVersion`, `status` (`ASSESSED`, `NO_COUNTRY`, `UNAVAILABLE`), `subjectCountries`, `matches`, `lists`, `effect` (`REVIEW`, `INFO`, `NONE`) and `decisionRaised`. A country on the FATF call-for-action list (`FATF_CALL_FOR_ACTION`) turns an `allow` into a `review` (`REVIEW_HIGH_RISK_JURISDICTION`); the FATF increased-monitoring list (`FATF_INCREASED_MONITORING`) and the EU high-risk third countries (`EU_HIGH_RISK_THIRD_COUNTRIES`) are information only; a country never blocks. A field that does not apply to the subject type, or an invalid code, is refused with 400 `sanction.screen_name.failed` (`details.issues[].code`: `FIELD_NOT_APPLICABLE_FOR_SUBJECT_TYPE`, `NATIONALITY_INVALID`, `RESIDENCE_COUNTRY_INVALID`, `REGISTRATION_COUNTRY_INVALID`). Bulk rows and column mapping take the same three fields.
+
+```elixir
+{:ok, result} =
+  Lunixi.Sanction.screen_name(MyApp.Lunixi, %{name: "Customer Name", subjectType: "person", nationality: "TR"})
+
+# result["jurisdictionRisk"]: nil on older screenings; effect "REVIEW" | "INFO" | "NONE"
+{:ok, site} = Lunixi.Sanction.screen_website(MyApp.Lunixi, %{website: "https://www.example.com/path"},
+    idempotency_key: "site-check-cust-42"
+  )
+# site["domain"], site["hits"] (matchType in Lunixi.Sanction.Values.website_match_types/0), site["decision"]
+```
+
+Website screening compares the host in canonical form with the websites on the lists: the listed host itself (`EXACT_HOST`) or a subdomain of it (`PARENT_DOMAIN`). The decision is `review` or `allow`, never a block. Webhook `sanction.monitoring.jurisdiction_risk_found`: a monitored subject's country entered the FATF call-for-action list.
+
+The name, wallet, website, account, transaction and public procurement ban screenings take an optional idempotency key, sent as the `Idempotency-Key` header (8–120 printable ASCII characters without spaces; otherwise 400 `sanction.idempotency_key.invalid`); without one no header is sent. A bulk result row read one by one may carry `jurisdictionRisk[]` (`field`, `country`, `listCode`, `listName`, `effect`, `listDate`); the row list does not.
+
 Insurance orders, payment confirmation, policy issue, cancel, premium refund and leads require a key (8–200 printable ASCII characters); a quote takes its basket from `paymentIntentId` or `context.items`, never both. `consent_from_quote/2` builds the order consent and `premium_basket_item/2` the premium line of a payment that collects it. Policy files come back as PDF bytes in `Lunixi.Response.bytes`; the reconciliation export is `%Lunixi.Insurance.ReconciliationExport{truncated, next_cursor, aborted}`.
 
-Webhook data readers take an event verified with `Lunixi.Webhook.verify/3` and return only the delivered fields: `Lunixi.BankConnect.Events.transaction_received/1`, `Lunixi.BankConnect.TransferEvents.data/1` (`bank_transfer.*`, not the `payment.bank_transfer.*` payment events), `Lunixi.Insurance.Events.order_data/1` and `lead_data/1`.
+Webhook data readers take an event verified with `Lunixi.Webhook.verify/3` and return only the delivered fields: `Lunixi.BankConnect.Events.transaction_received/1`, `Lunixi.BankConnect.TransferEvents.data/1` (`bank_transfer.*`, not the `payment.bank_transfer.*` payment events), `Lunixi.BankConnect.PosEvents.data/1` (`bank_pos.day_closed`), `Lunixi.Insurance.Events.order_data/1` and `lead_data/1`.
 
 ### Subscriptions, KYC, identity and marketplace
 
@@ -429,3 +446,7 @@ Tests use real TLS with a generated synthetic CA, Node.js JSON/Ed25519/HMAC gold
 The source [CheckoutPresentation adapter](https://github.com/Lunixi-Payment/lunixi-elixir/blob/main/examples/checkout_presentation.exs) calls the existing `Lunixi.CheckoutHTML.render/2`. `present(response.data, nonce: nonce)` defaults to `{:ok, {:html, fragment}}`; explicit `mode: :hosted` returns only a validated `{:ok, {:redirect, url}}`. Require this example from your authorized merchant controller and enforce native CSRF/no-store there. The existing client response already preserves `paymentPageUrl`; its browser and hosted tokens are independent.
 
 Before upgrading from 0.x, follow [the money-string migration](MIGRATION-1.0.md).
+
+### Card rewards
+
+See [Card rewards](docs/card-rewards.md) for signed balance queries, approved reward selections on direct or split payments, and allocation reporting.

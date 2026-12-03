@@ -49,6 +49,7 @@ defmodule Lunixi.Payments do
   """
   def create_marketplace_intent(client, body, key) do
     with {:ok, body} <- MarketplaceIntent.validate(body),
+         {:ok, body} <- Lunixi.Payment.RoutingPin.field(body),
          :ok <- OrderDetails.validate(body, checkout_intent: true),
          true <- Guards.key?(key) || Error.invalid("IDEMPOTENCY_KEY_REQUIRED"),
          do:
@@ -208,6 +209,18 @@ defmodule Lunixi.Payments do
   @doc "Same as `methods/2`."
   def list_payment_methods(client, method \\ nil), do: methods(client, method)
 
+  @doc "List reward programmes without creating a payment."
+  def list_card_rewards(client, body) do
+    with true <- Guards.money?(body["amount"]) || Error.invalid("INVALID_AMOUNT"),
+         do: Client.request(client, :post, "/api/v1/payments/direct/rewards/options", body: body)
+  end
+
+  @doc "Query an expiring reward selection bound to this card and order."
+  def query_card_rewards(client, body) do
+    with true <- Guards.money?(body["amount"]) || Error.invalid("INVALID_AMOUNT"),
+         do: Client.request(client, :post, "/api/v1/payments/direct/rewards/query", body: body)
+  end
+
   @doc """
   Starts a payment with any method from the merchant server
   (`POST /api/v1/payments/direct/payment`). `request` is a
@@ -333,7 +346,12 @@ defmodule Lunixi.Payments do
   def refund(client, id, amount, reason, key),
     do: mutation(client, "refund", id, amount, reason, key)
 
-  @doc "Releases an authorization; this is not a captured payment refund."
+  @doc """
+  Releases an authorization; this is not a captured payment refund. On a
+  `PROCESSING` payment with an open request waiting for the buyer (Request
+  to Pay, bank transfer instruction, QR) the same call cancels the request;
+  the answer's `code` is a `Lunixi.Payment.PendingActionCode` value.
+  """
   def void(client, id, key),
     do:
       with_id(id, fn ->

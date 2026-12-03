@@ -26,7 +26,15 @@ defmodule Lunixi.Payment.DirectMethodPayment do
   with the paths in `fields`.
   """
   alias Lunixi.{Error, Guards}
-  alias Lunixi.Payment.{BasketItem, Method, MethodFields, OrderDetails, PromissoryNote}
+
+  alias Lunixi.Payment.{
+    BasketItem,
+    Method,
+    MethodFields,
+    OrderDetails,
+    PromissoryNote,
+    RoutingPin
+  }
 
   @derive {Inspect, only: [:payment_method]}
   defstruct payload: %{}, payment_method: nil, block: nil, plan: nil, error: nil
@@ -122,7 +130,23 @@ defmodule Lunixi.Payment.DirectMethodPayment do
     end)
   end
 
-  @doc "Card only: `true` charges with 3D Secure (the response carries a `REDIRECT` action)."
+  @doc "Attach the buyer-approved reward amount."
+  def with_card_reward_selection(request, selection_id, amount_minor) do
+    if Guards.money?(amount_minor) and is_binary(selection_id) and byte_size(selection_id) == 36 do
+      %{
+        request
+        | payload:
+            Map.put(request.payload, "cardRewardSelection", %{
+              "selectionId" => selection_id,
+              "amountMinor" => amount_minor
+            })
+      }
+    else
+      fail(request, "INVALID_REWARD_SELECTION")
+    end
+  end
+
+  @doc "Card only: `true` charges with 3D Secure."
   @spec with_force_3d(t(), boolean()) :: t()
   def with_force_3d(request, value), do: boolean(request, "force3D", value)
 
@@ -180,6 +204,25 @@ defmodule Lunixi.Payment.DirectMethodPayment do
   @spec with_metadata(t(), map()) :: t()
   def with_metadata(request, value), do: object(request, "metadata", value)
 
+  @doc """
+  Pins the payment to a provider and/or one of your connections
+  (`Lunixi.Payment.RoutingPin`). Card: `STRICT` uses only the target (422
+  `payment.routing.pin_not_eligible` when it cannot take the payment, nothing
+  is charged); `PREFER` (default) falls back to normal routing. Other methods:
+  the block's `providerCode` stays strict and must equal `routing.providerCode`
+  when both are given; `mode` applies to the connection choice. Not for
+  `BANK_TRANSFER`.
+  """
+  @spec with_routing(t(), map()) :: t()
+  def with_routing(request, value) do
+    update(request, fn request ->
+      case RoutingPin.validate(value) do
+        {:ok, pin} -> put(request, "routing", pin)
+        {:error, error} -> %{request | error: error}
+      end
+    end)
+  end
+
   @doc "Builds and checks the body; `{:ok, map}` or the first invalid value."
   @spec to_map(t()) :: {:ok, map()} | {:error, Error.t()}
   def to_map(%__MODULE__{error: %Error{} = error}), do: {:error, error}
@@ -211,7 +254,8 @@ defmodule Lunixi.Payment.DirectMethodPayment do
   """
   @spec validate(term()) :: {:ok, map()} | {:error, Error.t()}
   def validate(body) when is_map(body) and not is_struct(body) do
-    with :ok <- removed_fields(body),
+    with :ok <- reward_selection(body),
+         :ok <- removed_fields(body),
          :ok <- known_fields(body),
          :ok <- required_fields(body),
          {:ok, method} <- Method.normalize(body["paymentMethod"]),
@@ -222,12 +266,31 @@ defmodule Lunixi.Payment.DirectMethodPayment do
          {:ok, block} <- plan(method, block, body["amount"]),
          :ok <- shopping_loan_basket(method, body["basketItems"]),
          :ok <- flags(body),
+         {:ok, body} <- routing(method, block, body),
          :ok <- OrderDetails.validate(body) do
       {:ok, body |> Map.put("paymentMethod", method) |> Map.put(name, block)}
     end
   end
 
   def validate(_), do: Error.invalid("PAYMENT_OBJECT")
+
+  defp reward_selection(%{
+         "cardRewardSelection" => %{"selectionId" => id, "amountMinor" => amount}
+       }) do
+    if is_binary(id) and byte_size(id) == 36 and Guards.money?(amount),
+      do: :ok,
+      else: Error.invalid("INVALID_REWARD_SELECTION")
+  end
+
+  defp reward_selection(%{"cardRewardSelection" => _}),
+    do: Error.invalid("INVALID_REWARD_SELECTION")
+
+  defp reward_selection(_), do: :ok
+
+  defp routing("CARD", _block, body), do: RoutingPin.field(body, payment_method: "CARD")
+
+  defp routing(method, block, body),
+    do: RoutingPin.field(body, payment_method: method, block_provider_code: block["providerCode"])
 
   defp removed_fields(body) do
     if Enum.any?(@removed_fields, &Map.has_key?(body, &1)),

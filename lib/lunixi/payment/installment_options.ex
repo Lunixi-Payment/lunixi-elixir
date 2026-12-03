@@ -19,7 +19,11 @@ defmodule Lunixi.Payment.InstallmentOptions do
     :bin_or_pan,
     :installment,
     :card_brand,
-    :enabled_installments
+    :enabled_installments,
+    # The same `Lunixi.Payment.RoutingPin` you will charge with: the table is
+    # computed for the pinned target and the quote token is bound to the pin
+    # (another pin: 422 `installment.quote.pin_mismatch`).
+    :routing
   ]
 
   @type t :: %__MODULE__{}
@@ -64,10 +68,12 @@ defmodule Lunixi.Payment.InstallmentOptions do
         invalid()
 
       is_nil(counts) ->
-        {:ok, body}
+        Lunixi.Payment.RoutingPin.field(body)
 
       Lunixi.Payment.Intent.enabled_installments?(counts) ->
-        {:ok, Map.put(body, "enabledInstallments", Enum.sort(counts))}
+        body
+        |> Map.put("enabledInstallments", Enum.sort(counts))
+        |> Lunixi.Payment.RoutingPin.field()
 
       true ->
         Lunixi.Error.invalid("ENABLED_INSTALLMENTS")

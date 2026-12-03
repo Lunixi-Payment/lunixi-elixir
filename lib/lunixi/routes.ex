@@ -46,7 +46,7 @@ defmodule Lunixi.Routes do
       request =
         [query: query, body: body, idempotency_key: key]
         |> Enum.reject(fn {_, value} -> is_nil(value) end)
-        |> Kernel.++(Keyword.take(opts, [:accept]))
+        |> Kernel.++(Keyword.take(opts, [:accept, :actor_id]))
 
       Client.request(client, Map.fetch!(@methods, route.method), path, request)
     end
@@ -252,7 +252,13 @@ defmodule Lunixi.Routes do
     with {:ok, path} <- path(route.path, Keyword.get(opts, :params, %{})),
          {:ok, key} <- route_key(route.idempotency_key, Keyword.get(opts, :idempotency_key)),
          {:ok, query} <- route_query(product, route, Keyword.get(opts, :query), money),
-         {:ok, body} <- route_body(product, route, Keyword.get(opts, :body)),
+         {:ok, body} <-
+           route_body(
+             product,
+             route,
+             Keyword.get(opts, :body),
+             Keyword.get(opts, :null_fields, [])
+           ),
          true <- (not money or Lunixi.Money.wire_fields?(body)) || Error.invalid("MONEY_STRING") do
       request =
         Enum.reject([query: query, body: body, idempotency_key: key], fn {_, value} ->
@@ -295,14 +301,23 @@ defmodule Lunixi.Routes do
     end
   end
 
-  defp route_body(product, route, body) do
+  # A nil body field is left out, except the wire names in `null_fields`: those
+  # are sent as an explicit JSON null (a required one is then present).
+  defp route_body(product, route, body, null_fields) do
     checked(fn ->
       cond do
         Map.has_key?(route, :required) or Map.has_key?(route, :optional) ->
-          body
-          |> request_map(product)
+          map = request_map(body, product)
+          explicit_null = Enum.filter(null_fields, &(Map.has_key?(map, &1) and is_nil(map[&1])))
+
+          map
           |> compact(product)
-          |> row(Map.get(route, :required, []), Map.get(route, :optional, []), product)
+          |> row(
+            Map.get(route, :required, []) -- explicit_null,
+            Map.get(route, :optional, []),
+            product
+          )
+          |> Map.merge(Map.new(explicit_null, &{&1, nil}))
           |> optional_body(route)
 
         Map.get(route, :free, false) ->

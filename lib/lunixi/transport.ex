@@ -2,7 +2,7 @@ defmodule Lunixi.Transport do
   @moduledoc false
   alias Lunixi.{Error, JSON, Response}
 
-  def exchange(settings, method, path, body, signed_headers, token, key) do
+  def exchange(settings, method, path, body, signed_headers, token, key, actor \\ nil) do
     headers =
       if List.keymember?(signed_headers, "accept", 0),
         do: signed_headers,
@@ -12,6 +12,7 @@ defmodule Lunixi.Transport do
 
     headers = if token, do: headers ++ [{"authorization", "Bearer " <> token}], else: headers
     headers = if key, do: headers ++ [{"idempotency-key", key}], else: headers
+    headers = if actor, do: headers ++ [{"x-actor-id", actor}], else: headers
 
     options = options(settings, settings.base_url <> path, method, headers, body, :tls)
 
@@ -36,6 +37,35 @@ defmodule Lunixi.Transport do
     case Req.request(options) do
       {:ok, %{status: status}} when status in 200..299 ->
         :ok
+
+      {:ok, %{body: :lunixi_too_large, status: status}} ->
+        {:error, %Error{kind: :api, status: status, code: "STORAGE_UPLOAD"}}
+
+      {:ok, %{status: status, body: body}} ->
+        {:error, %Error{kind: :api, status: status, code: storage_code(body)}}
+
+      {:error, _} ->
+        {:error, %Error{kind: :transport, code: "STORAGE_UPLOAD_FAILED"}}
+    end
+  rescue
+    _ -> {:error, %Error{kind: :transport, code: "STORAGE_UPLOAD_FAILED"}}
+  catch
+    _, _ -> {:error, %Error{kind: :transport, code: "STORAGE_UPLOAD_FAILED"}}
+  end
+
+  # PUT of one bulk screening file part to its signed storage URL: only the
+  # body and its content-length, never the access token, signature or key.
+  # Answers the part's ETag, verbatim. Not retried.
+  def upload_part(settings, url, bytes) do
+    scheme = if String.starts_with?(url, "http://"), do: :plain, else: :tls
+    headers = [{"content-length", Integer.to_string(byte_size(bytes))}]
+
+    case Req.request(options(settings, url, :put, headers, bytes, scheme)) do
+      {:ok, %{status: status} = response} when status in 200..299 ->
+        case List.first(Req.Response.get_header(response, "etag")) do
+          etag when is_binary(etag) and etag != "" -> {:ok, etag}
+          _ -> {:error, %Error{kind: :api, status: status, code: "STORAGE_ETAG_MISSING"}}
+        end
 
       {:ok, %{body: :lunixi_too_large, status: status}} ->
         {:error, %Error{kind: :api, status: status, code: "STORAGE_UPLOAD"}}

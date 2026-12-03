@@ -9,8 +9,15 @@ defmodule Lunixi.BankConnect.Transfers do
   `bank_connect.auth.ip_allowlist_required` / `bank_connect.auth.ip_not_allowed`).
   With an API key there is no e-mail code: `create/3` answers `SUBMITTED`
   and the transfer is queued for the bank. Follow it with `get/2` or the
-  `bank_transfer.*` webhooks (`Lunixi.BankConnect.TransferEvents`). Lunixi
-  does not check the balance; the bank decides.
+  `bank_transfer.*` webhooks (`Lunixi.BankConnect.TransferEvents`). The rail
+  (own account, same bank, FAST or EFT) is set when the transfer is created;
+  `preview/2` shows it beforehand. Lunixi does not check the balance; the
+  bank decides.
+
+  The receiver is exactly one of `receiverIban` (typed IBAN), `recipientId`
+  (a saved recipient, see `Lunixi.BankConnect.TransferRecipients`) or
+  `receiverAccountId` (your own account on the same connection: internal
+  transfer); none or more than one is `BANK_TRANSFER_RECEIVER`.
 
   A transfer whose outcome is unknown stays `SUBMITTED` with
   `outcomeUnknown: true` and Lunixi resolves it with the bank: do not send it
@@ -30,13 +37,39 @@ defmodule Lunixi.BankConnect.Transfers do
     do: TransferRequest.by_connection(client, "listTransferPurposes", connection_id)
 
   @doc """
+  Route preview (`POST /transfers/preview`): `%{"rail", "arrival",
+  "receiverBank", "receiverIbanMasked", "ownAccount", "fastStatus", "notes"}`.
+  Stores nothing and sends nothing to the bank.
+
+  `request`: `accountId`, `amountMinor`, exactly one receiver field
+  (`receiverIban` | `recipientId` | `receiverAccountId`) and optional
+  `currency`. `rail` `UNKNOWN`: the bank offers no preview; the transfer can
+  still be sent. Creating the transfer applies the same rule
+  (`transfer.plannedRail`). `notes` are
+  `Lunixi.BankConnect.Values.transfer_preview_notes/0` codes.
+  """
+  @spec preview(BankConnect.client(), BankConnect.fields()) :: BankConnect.result()
+  def preview(client, request) do
+    TransferRequest.write(client, "previewTransfer", request, nil, fn body ->
+      body |> receiver() |> currency()
+    end)
+  end
+
+  @doc """
   Creates an outgoing transfer (HTTP 201): `%{"transfer", "stepUp", "replayed"}`.
 
-  `request`: `accountId` (source account), `receiverIban` (TR IBAN, at most
-  42 characters), `receiverName` (2–140 characters), `amountMinor` (a
-  positive minor-unit string: `"150075"` is 1,500.75 TRY) and optional
-  `currency` (TRY), `paymentPurpose` (a code of `list_purposes/2`) and
-  `description` (at most 140 characters).
+  `request`: `accountId` (source account), exactly one receiver field —
+  `receiverIban` (TR IBAN, at most 42 characters), `recipientId` (saved
+  recipient) or `receiverAccountId` (your own account, internal transfer) —,
+  `receiverName` (2–140 characters; required with `receiverIban`
+  (`BANK_TRANSFER_REQUIRED`), otherwise the saved / account name is used when
+  left out), `amountMinor` (a positive minor-unit string: `"150075"` is
+  1,500.75 TRY) and optional `currency` (TRY), `paymentPurpose` (a code of
+  `list_purposes/2`), `description` (at most 140 characters) and
+  `saveRecipient` (`%{"nickname" => ...}` or `%{}`: add or update the
+  receiver in your saved recipients once the bank accepts the transfer;
+  ignored with `receiverAccountId`). The transfer carries `plannedRail`,
+  `railFallbackFrom`, `recipientId` and `receiverAccountId`.
 
   `key` (8–200 printable ASCII characters) is a new UUID v4 when nil; the
   client retries a network error, 429 or 5xx with the same key. Pass your own
@@ -70,17 +103,55 @@ defmodule Lunixi.BankConnect.Transfers do
     do: TransferRequest.get(client, "getTransfer", "transferId", transfer_id)
 
   defp check_transfer(body) do
-    if String.length(body["receiverIban"]) > Values.iban_max(),
-      do: Routes.fail!("BANK_TRANSFER_VALUE")
+    body = receiver(body)
 
-    if length(String.codepoints(body["receiverName"])) not in Values.receiver_name_length(),
-      do: Routes.fail!("BANK_TRANSFER_VALUE")
+    if Map.has_key?(body, "receiverIban") and not Map.has_key?(body, "receiverName"),
+      do: Routes.fail!("BANK_TRANSFER_REQUIRED")
 
     body
+    |> receiver_name()
+    |> save_recipient()
     |> currency()
     |> purpose()
     |> TransferRequest.description()
   end
+
+  # Exactly one receiver field, trimmed and non-empty; an IBAN of at most 42
+  # characters.
+  defp receiver(body) do
+    case Enum.filter(Values.receiver_fields(), &Map.has_key?(body, &1)) do
+      [field] ->
+        value = TransferRequest.required_text(body[field])
+
+        if field == "receiverIban" and String.length(value) > Values.iban_max(),
+          do: Routes.fail!("BANK_TRANSFER_VALUE")
+
+        Map.put(body, field, value)
+
+      _ ->
+        Routes.fail!("BANK_TRANSFER_RECEIVER")
+    end
+  end
+
+  defp receiver_name(%{"receiverName" => value} = body),
+    do: Map.put(body, "receiverName", TransferRequest.name(value))
+
+  defp receiver_name(body), do: body
+
+  defp save_recipient(%{"saveRecipient" => value} = body) do
+    if not (is_map(value) and Enum.all?(Map.keys(value), &(&1 == "nickname"))),
+      do: Routes.fail!("BANK_TRANSFER_VALUE")
+
+    save =
+      case value["nickname"] do
+        nickname when nickname in [nil, ""] -> %{}
+        nickname -> %{"nickname" => TransferRequest.nickname(nickname)}
+      end
+
+    Map.put(body, "saveRecipient", save)
+  end
+
+  defp save_recipient(body), do: body
 
   defp currency(%{"currency" => value} = body) do
     currency = if is_binary(value), do: value |> String.trim() |> String.upcase()

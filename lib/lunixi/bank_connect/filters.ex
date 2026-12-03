@@ -1,11 +1,13 @@
 defmodule Lunixi.BankConnect.Filters do
   @moduledoc false
-  # Query filters of the bank-connect reads (Lunixi.BankConnect) and of the
-  # transfer and exchange lists (Lunixi.BankConnect.Transfers, .Fx), checked
-  # before anything is sent: unknown filter (BANK_CONNECT_FILTER), value
-  # outside its set or malformed (BANK_CONNECT_FILTER_VALUE), amount
-  # (MONEY_STRING), min > max (BANK_CONNECT_AMOUNT_RANGE) and the booked
-  # window (BANK_CONNECT_BOOKED_RANGE).
+  # Query filters of the bank-connect reads (Lunixi.BankConnect), the POS
+  # account lists (Lunixi.BankConnect.PosAccounts) and the transfer,
+  # recipient and exchange lists (Lunixi.BankConnect.Transfers,
+  # .TransferRecipients, .Fx), checked before anything is sent: unknown
+  # filter (BANK_CONNECT_FILTER), value outside its set or malformed
+  # (BANK_CONNECT_FILTER_VALUE), amount (MONEY_STRING), min > max
+  # (BANK_CONNECT_AMOUNT_RANGE), the booked window (BANK_CONNECT_BOOKED_RANGE)
+  # and the POS transaction window (BANK_POS_RANGE).
 
   alias Lunixi.BankConnect.Values
   alias Lunixi.Routes
@@ -13,10 +15,12 @@ defmodule Lunixi.BankConnect.Filters do
   @cursor_max 2048
   @safe_integer 9_007_199_254_740_991
   @day_seconds 86_400
+  @day ~r/\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/
 
   @doc false
-  # Query pairs for `route` (a read name of Values.filters/1, or
-  # "listTransfers" / "listFxOrders" with their route's query list).
+  # Query pairs for `route` (a read name of Values.filters/1, a POS list of
+  # Values.pos_filters/1, or "listTransfers" / "listFxOrders" /
+  # "listTransferRecipients" with their route's query list).
   def query(filters, route, allowed) do
     Routes.checked(fn ->
       filters = if is_nil(filters), do: %{}, else: Routes.fields(filters, "BANK_CONNECT_FILTER")
@@ -30,6 +34,7 @@ defmodule Lunixi.BankConnect.Filters do
         end)
 
       if route == "listTransactions", do: transaction_rules(filters, pairs)
+      if route == "listPosTransactions", do: pos_transaction_rules(filters, pairs)
       pairs
     end)
   end
@@ -54,7 +59,29 @@ defmodule Lunixi.BankConnect.Filters do
   defp value("canonicalType", value, _route), do: list_of(value, Values.transaction_types())
   defp value("accountId", value, "listTransfers"), do: id(value)
   defp value("accountId", value, _route), do: id_list(value)
-  defp value(key, value, _route) when key in ~w(bankId connectionId), do: id(value)
+  defp value(key, value, _route) when key in ~w(bankId connectionId terminalId), do: id(value)
+  defp value(key, value, "listPosStatement") when key in ~w(from to), do: day(value)
+  defp value(key, value, _route) when key in ~w(from to), do: time(value)
+  defp value("type", value, _route), do: list_of(value, Values.pos_transaction_types())
+
+  defp value("cardBrand", value, _route) do
+    brand = if is_binary(value), do: String.trim(value)
+
+    if is_binary(brand) and Regex.match?(~r/\A[A-Za-z]{1,16}\z/, brand),
+      do: brand,
+      else: fail("BANK_CONNECT_FILTER_VALUE")
+  end
+
+  defp value("provisional", value, _route) when is_boolean(value), do: to_string(value)
+  defp value("provisional", _value, _route), do: fail("BANK_CONNECT_FILTER_VALUE")
+
+  defp value("q", value, _route) do
+    text = if is_binary(value), do: String.trim(value)
+
+    if is_binary(text) and text != "" and String.length(text) <= Values.recipient_search_max(),
+      do: text,
+      else: fail("BANK_CONNECT_FILTER_VALUE")
+  end
 
   defp value("currency", value, _route) do
     currency = if is_binary(value), do: value |> String.trim() |> String.upcase()
@@ -99,6 +126,18 @@ defmodule Lunixi.BankConnect.Filters do
     if text in [nil, ""], do: fail("BANK_CONNECT_FILTER_VALUE"), else: text
   end
 
+  @doc false
+  # A `YYYY-MM-DD` date (trimmed); a `Date` is accepted too.
+  def day(%Date{} = value), do: Date.to_iso8601(value)
+
+  def day(value) do
+    text = if is_binary(value), do: String.trim(value)
+
+    if is_binary(text) and Regex.match?(@day, text),
+      do: text,
+      else: fail("BANK_CONNECT_FILTER_VALUE")
+  end
+
   defp time(%DateTime{} = value), do: DateTime.to_iso8601(value)
 
   defp time(value) when is_binary(value) do
@@ -124,6 +163,30 @@ defmodule Lunixi.BankConnect.Filters do
         do: fail("BANK_CONNECT_BOOKED_RANGE")
     end
 
+    case {List.keyfind(pairs, "minAmountMinor", 0), List.keyfind(pairs, "maxAmountMinor", 0)} do
+      {{_, min}, {_, max}} ->
+        if String.to_integer(min) > String.to_integer(max), do: fail("BANK_CONNECT_AMOUNT_RANGE")
+
+      _ ->
+        :ok
+    end
+  end
+
+  # When both ends are readable, from <= to and at most 92 days apart;
+  # minAmountMinor <= maxAmountMinor.
+  defp pos_transaction_rules(filters, pairs) do
+    with {:ok, from} <- instant(filters["from"]),
+         {:ok, to} <- instant(filters["to"]) do
+      seconds = DateTime.diff(to, from, :second)
+
+      if seconds < 0 or seconds > Values.pos_transaction_range_max_days() * @day_seconds,
+        do: fail("BANK_POS_RANGE")
+    end
+
+    amount_rule(pairs)
+  end
+
+  defp amount_rule(pairs) do
     case {List.keyfind(pairs, "minAmountMinor", 0), List.keyfind(pairs, "maxAmountMinor", 0)} do
       {{_, min}, {_, max}} ->
         if String.to_integer(min) > String.to_integer(max), do: fail("BANK_CONNECT_AMOUNT_RANGE")

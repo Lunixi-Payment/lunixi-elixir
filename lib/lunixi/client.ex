@@ -47,7 +47,7 @@ defmodule Lunixi.Client do
   @doc """
   Sends a documented merchant API request through shared signing and bounded transport.
 
-  Options: `:body`, `:query`, `:idempotency_key` and `:accept`
+  Options: `:body`, `:query`, `:idempotency_key`, `:actor_id` (sent as `X-Actor-Id`) and `:accept`
   (`"application/json"` by default; `"application/pdf, application/json"` for a
   document download and `"image/svg+xml, application/json"` or
   `"image/png, application/json"` for an image and `"text/csv, application/json"`
@@ -68,10 +68,15 @@ defmodule Lunixi.Client do
   defp send_request(client, method, path, opts, answer) do
     body = Keyword.get(opts, :body)
     key = Keyword.get(opts, :idempotency_key)
+    actor = Keyword.get(opts, :actor_id)
     query = Keyword.get(opts, :query, [])
     accept = Keyword.get(opts, :accept, "application/json")
 
     with :ok <- validate(method, path, body, key),
+         true <-
+           (is_nil(actor) or
+              (is_binary(actor) and Regex.match?(~r/^[A-Za-z0-9._@+-]{1,64}$/, actor))) ||
+             Error.invalid("ACTOR_ID"),
          true <- accept in @accepts || Error.invalid("ACCEPT"),
          true <-
            (not Lunixi.Money.fiat_route?(path) or Lunixi.Money.fields?(body)) ||
@@ -85,6 +90,7 @@ defmodule Lunixi.Client do
         path: path,
         body: encoded,
         key: key,
+        actor: actor,
         accept: accept,
         answer: answer,
         retry: Keyword.get(opts, :retry, true) != false
@@ -210,7 +216,8 @@ defmodule Lunixi.Client do
           body,
           headers ++ [{"accept", request.accept}],
           token,
-          key
+          key,
+          request.actor
         )
 
       cond do
