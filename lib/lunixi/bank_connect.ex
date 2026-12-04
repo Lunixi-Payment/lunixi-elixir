@@ -31,8 +31,9 @@ defmodule Lunixi.BankConnect do
   Answers are the envelope's `data`; lists return `{:ok, %Lunixi.Page{}}`
   (these lists never count rows) and the `iterate_*` functions stream every
   page. Webhooks: `Lunixi.BankConnect.Events` (`bank_account.*`),
-  `Lunixi.BankConnect.TransferEvents` (`bank_transfer.*`) and
-  `Lunixi.BankConnect.PosEvents` (`bank_pos.*`).
+  `Lunixi.BankConnect.TransferEvents` (`bank_transfer.*`),
+  `Lunixi.BankConnect.PosEvents` (`bank_pos.*`) and
+  `Lunixi.BankConnect.ConnectionEvents` (`bank_connection.*`).
   """
 
   alias Lunixi.{Client, Page, Routes}
@@ -46,7 +47,17 @@ defmodule Lunixi.BankConnect do
   @type result :: {:ok, term()} | {:error, Lunixi.Error.t()}
   @type page :: {:ok, Page.t()} | {:error, Lunixi.Error.t()}
 
-  @doc "The bank catalogue: whether each bank can be connected and what is read from it. Filters: `limit`, `cursor`."
+  @doc """
+  The bank catalogue: whether each bank can be connected and what is read
+  from it. Filters: `limit`, `cursor`.
+
+  Each bank's `providers` lists the providers it can be connected through
+  (`providerCode`, `displayName`, `kind` — `Values.provider_kinds/0`,
+  `capabilities`, `onboardingMode` — `Values.onboarding_modes/0`,
+  `recommended`), the recommended one first; empty for a `COMING_SOON` bank.
+  The bank's `capabilities` are those of the recommended provider. The
+  provider is chosen in the Lunixi dashboard.
+  """
   @spec list_banks(client(), fields()) :: page()
   def list_banks(client, filters \\ %{}), do: list(client, "/banks", filters, "listBanks")
 
@@ -54,7 +65,17 @@ defmodule Lunixi.BankConnect do
   @spec iterate_banks(client(), fields()) :: Enumerable.t()
   def iterate_banks(client, filters \\ %{}), do: stream(&list_banks(client, &1), filters)
 
-  @doc "Your bank connections, newest first. Filters: `limit`, `cursor`, `status` (one or a list), `bankId`."
+  @doc """
+  Your bank connections, newest first. Filters: `limit`, `cursor`, `status`
+  (one or a list), `bankId`.
+
+  A connection carries its provider (`providerCode`, `providerDisplayName`),
+  `capabilities` (only the `ENABLED` features) and `capabilityStatus` —
+  `%{"capability", "status", "reason"?, "since"?}` per feature
+  (`Values.capability_statuses/0`, `Values.capability_status_reasons/0`).
+  Changing the provider and turning features on or off happen in the Lunixi
+  dashboard only.
+  """
   @spec list_connections(client(), fields()) :: page()
   def list_connections(client, filters \\ %{}),
     do: list(client, "/connections", filters, "listConnections")

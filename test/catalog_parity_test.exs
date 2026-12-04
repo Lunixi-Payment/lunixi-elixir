@@ -215,7 +215,7 @@ defmodule Lunixi.CatalogParityTest do
   if "bank-connect" in @missing, do: @tag(skip: @skip)
 
   test "bank-connect: transfer routes, filters, patterns, value sets and events" do
-    alias Lunixi.BankConnect.{Events, PosEvents, TransferEvents, Values}
+    alias Lunixi.BankConnect.{ConnectionEvents, Events, PosEvents, TransferEvents, Values}
     assert_routes(Values.transfer_routes(), group("bank-connect", "BANK_TRANSFER_ROUTES"))
 
     for {route, filters} <- Values.filters(),
@@ -250,7 +250,11 @@ defmodule Lunixi.CatalogParityTest do
           {"BankPosDayStatus", Values.pos_day_statuses()},
           {"BankTransferArrival", Values.transfer_arrivals()},
           {"BankFastStatus", Values.fast_statuses()},
-          {"BankTransferPreviewNote", Values.transfer_preview_notes()}
+          {"BankTransferPreviewNote", Values.transfer_preview_notes()},
+          {"BankProviderKind", Values.provider_kinds()},
+          {"BankOnboardingMode", Values.onboarding_modes()},
+          {"BankCapabilityStatus", Values.capability_statuses()},
+          {"BankCapabilityStatusReason", Values.capability_status_reasons()}
         ] do
       assert Enum.sort(ours) == enum_values("bank-connect", name), name
     end
@@ -279,6 +283,13 @@ defmodule Lunixi.CatalogParityTest do
     assert PosEvents.all() == group("bank-connect", "BANK_POS_EVENT_TYPES")
     assert PosEvents.pattern() == group("bank-connect", "BankPosEvents")["ALL_EVENTS"]
     assert PosEvents.day_closed() == group("bank-connect", "BankPosEvents")["DAY_CLOSED"]
+    assert ConnectionEvents.all() == group("bank-connect", "BANK_CONNECTION_EVENT_TYPES")
+
+    assert ConnectionEvents.pattern() ==
+             group("bank-connect", "BankConnectionEvents")["ALL_EVENTS"]
+
+    assert ConnectionEvents.provider_changed() ==
+             group("bank-connect", "BankConnectionEvents")["PROVIDER_CHANGED"]
   end
 
   # ── Sanction ────────────────────────────────────────────────────────────

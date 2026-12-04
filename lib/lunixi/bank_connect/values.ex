@@ -232,13 +232,69 @@ defmodule Lunixi.BankConnect.Values do
   def availabilities, do: ~w(AVAILABLE COMING_SOON)
 
   @doc """
-  What a bank or a connection offers; `OUTGOING_TRANSFER` and `FX_EXCHANGE`
-  open transfers and exchange, `POS_ACQUIRING` the bank's merchant (POS)
-  records (`Lunixi.BankConnect.PosAccounts`; it cannot be turned off).
+  What a bank, a provider or a connection offers; `OUTGOING_TRANSFER` and
+  `FX_EXCHANGE` open transfers and exchange, `POS_ACQUIRING` the bank's
+  merchant (POS) records (`Lunixi.BankConnect.PosAccounts`). A bank's
+  `capabilities` are those of its recommended provider; a connection's list
+  only the `ENABLED` features (see `capabilityStatus`). Every feature but
+  `ACCOUNT_LIST`, `POS_ACQUIRING` included, can be turned on and off in the
+  Lunixi dashboard; a call that needs a feature turned off is 409
+  `bank_connect.capability.disabled` (`details.capability`).
   """
   @spec capabilities() :: [String.t()]
   def capabilities,
     do: ~w(ACCOUNT_LIST BALANCE TRANSACTIONS OUTGOING_TRANSFER FX_EXCHANGE POS_ACQUIRING)
+
+  @doc """
+  Kind of a bank's provider (`providers[].kind` of `Lunixi.BankConnect.list_banks/2`):
+  `BANK_DIRECT` (the bank's own channel), `AGGREGATOR` (a service that
+  connects several banks), `SIMULATOR` (the test bank). Unknown values are kept.
+  """
+  @spec provider_kinds() :: [String.t()]
+  def provider_kinds, do: ~w(BANK_DIRECT AGGREGATOR SIMULATOR)
+
+  @doc """
+  How a provider is set up (`providers[].onboardingMode`): `MANUAL` (through
+  the bank's own process: branch or bank application), `API` (set up
+  online). Unknown values are kept.
+  """
+  @spec onboarding_modes() :: [String.t()]
+  def onboarding_modes, do: ~w(MANUAL API)
+
+  @doc """
+  Status of one feature of a connection (`capabilityStatus[].status`):
+  `ENABLED` (in use; only these are in `capabilities`), `DISABLED` (turned
+  off in the dashboard), `SETUP_REQUIRED` (credentials or a signing
+  certificate for it are missing), `BANK_DENIED` (the bank did not authorise
+  it; the other features keep working), `UNAVAILABLE` (the connection's
+  provider does not offer it). Unknown values are kept.
+  """
+  @spec capability_statuses() :: [String.t()]
+  def capability_statuses, do: ~w(ENABLED DISABLED SETUP_REQUIRED BANK_DENIED UNAVAILABLE)
+
+  @doc "Why a feature is not `ENABLED` (`capabilityStatus[].reason`). Unknown values are kept."
+  @spec capability_status_reasons() :: [String.t()]
+  def capability_status_reasons,
+    do:
+      ~w(merchant_disabled credential_fields signing_certificate provider_denied not_supported_by_provider)
+
+  @doc """
+  `provider_migrated`: a connection's `statusReasonCode` after it was moved
+  to another provider (it is `DISCONNECTED`; the new connection is announced
+  by `bank_connection.provider_changed`, `Lunixi.BankConnect.ConnectionEvents`).
+  Other status reason codes may appear.
+  """
+  @spec status_reason_provider_migrated() :: String.t()
+  def status_reason_provider_migrated, do: "provider_migrated"
+
+  @doc """
+  How an account of the previous connection was matched to the new one
+  after a provider change (`accountLinks[].matchedBy` of
+  `bank_connection.provider_changed`): `IBAN`, `ACCOUNT_NUMBER`. Unknown
+  values are kept.
+  """
+  @spec account_link_matched_by() :: [String.t()]
+  def account_link_matched_by, do: ~w(IBAN ACCOUNT_NUMBER)
 
   @doc "`request_sync/2` answers: `QUEUED` (now or already waiting), `SCHEDULED` (at `scheduledAt`)."
   @spec sync_statuses() :: [String.t()]

@@ -6,7 +6,8 @@ defmodule Lunixi.BankConnect.Fx do
   Available on a connection whose `capabilities` include `FX_EXCHANGE`; the
   two accounts are active accounts of the same connection in different
   currencies. Same scope and IP allowlist rule as
-  `Lunixi.BankConnect.Transfers`.
+  `Lunixi.BankConnect.Transfers`; 409 `bank_connect.capability.disabled`
+  when `FX_EXCHANGE` is turned off on the connection.
 
   Flow: `list_rates/2` (optional) → `create_quote/2` → `create_order/3` with
   the quote id before `quote.expiresAt` (the bank sets the validity, see

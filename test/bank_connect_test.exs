@@ -4,6 +4,7 @@ defmodule Lunixi.BankConnectTest do
   alias Lunixi.{BankConnect, Client, Error, Page, TestTLS, Webhook}
 
   alias Lunixi.BankConnect.{
+    ConnectionEvents,
     Events,
     Fx,
     PosAccounts,
@@ -466,6 +467,77 @@ defmodule Lunixi.BankConnectTest do
              PosEvents.data(
                verified(PosEvents.day_closed(), %{day | "saleAmountMinor" => 150_000})
              )
+  end
+
+  test "provider changed webhook data reader" do
+    changed = %{
+      "previousConnectionId" => "conn-old",
+      "connectionId" => "conn-new",
+      "bankEftCode" => "0134",
+      "previousProviderCode" => "AGGREGATOR_A",
+      "providerCode" => "BANK_A",
+      "providerDisplayName" => nil,
+      "status" => "ACTIVE",
+      "accountLinks" => [
+        %{"fromAccountId" => "a1", "toAccountId" => "b1", "matchedBy" => "IBAN", "extra" => "x"},
+        "not-a-link"
+      ],
+      "changedAt" => "2026-12-04T10:00:00.000Z",
+      "internalNote" => "dropped"
+    }
+
+    assert {:ok, data} =
+             ConnectionEvents.data(verified(ConnectionEvents.provider_changed(), changed))
+
+    assert {data["previousConnectionId"], data["providerCode"]} == {"conn-old", "BANK_A"}
+    assert data["providerDisplayName"] == nil
+    assert data["bankName"] == nil
+
+    assert data["accountLinks"] == [
+             %{"fromAccountId" => "a1", "toAccountId" => "b1", "matchedBy" => "IBAN"}
+           ]
+
+    assert Enum.sort(Map.keys(data)) == Enum.sort(ConnectionEvents.fields())
+
+    assert {:ok, %{"accountLinks" => []}} =
+             ConnectionEvents.data(
+               verified(ConnectionEvents.provider_changed(), %{"accountLinks" => nil})
+             )
+
+    assert {:error, %Error{code: "BANK_CONNECTION_EVENT"}} =
+             ConnectionEvents.data(verified(PosEvents.day_closed(), changed))
+
+    assert ConnectionEvents.pattern() == "bank_connection.*"
+    assert ConnectionEvents.all() == ["bank_connection.provider_changed"]
+  end
+
+  test "provider choice values and connection fields pass through" do
+    alias Lunixi.BankConnect.Values
+    assert Values.provider_kinds() == ~w(BANK_DIRECT AGGREGATOR SIMULATOR)
+    assert Values.onboarding_modes() == ~w(MANUAL API)
+
+    assert Values.capability_statuses() ==
+             ~w(ENABLED DISABLED SETUP_REQUIRED BANK_DENIED UNAVAILABLE)
+
+    assert "merchant_disabled" in Values.capability_status_reasons()
+    assert Values.status_reason_provider_migrated() == "provider_migrated"
+    assert Values.account_link_matched_by() == ~w(IBAN ACCOUNT_NUMBER)
+
+    client =
+      start_client(fn _ ->
+        {200,
+         ~s({"data":{"connectionId":"c1","providerCode":"BANK_A","capabilities":["ACCOUNT_LIST"],) <>
+           ~s("capabilityStatus":[{"capability":"POS_ACQUIRING","status":"DISABLED","reason":"merchant_disabled"},) <>
+           ~s({"capability":"FX_EXCHANGE","status":"SOMETHING_NEW"}]}})}
+      end)
+
+    assert {:ok, connection} = BankConnect.get_connection(client, "c1")
+    assert connection["providerCode"] == "BANK_A"
+
+    assert [%{"reason" => "merchant_disabled"}, %{"status" => "SOMETHING_NEW"}] =
+             connection["capabilityStatus"]
+
+    assert %{method: "GET", path: @base <> "/connections/c1"} = sent()
   end
 
   test "transfer and transaction webhook data readers" do

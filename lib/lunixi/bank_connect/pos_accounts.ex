@@ -6,9 +6,11 @@ defmodule Lunixi.BankConnect.PosAccounts do
   end-of-day summary.
 
   These are the bank's records: every terminal of yours at the bank is
-  included (other devices, virtual POS, e-commerce). They are read only on a
-  connection whose `capabilities` has `POS_ACQUIRING`. Card numbers are
-  masked; amounts are minor-unit strings; a field without a value is nil.
+  included (other devices, virtual POS, e-commerce). They are read only
+  while the connection's `capabilities` has `POS_ACQUIRING` (it can be turned
+  off in the Lunixi dashboard; records already read stay readable). Card
+  numbers are masked; amounts are minor-unit strings; a field without a
+  value is nil.
 
   Scopes: `bank-connect:view` for accounts, terminals and `request_sync/2`;
   `bank-connect:transactions:view` for transactions, the statement and the
@@ -107,7 +109,9 @@ defmodule Lunixi.BankConnect.PosAccounts do
   @doc """
   Brings the intraday read forward (no body, no `Idempotency-Key`).
   `SCHEDULED` with `scheduledAt` when the bank's read interval has not
-  passed; a request while one is waiting joins it (`coalesced: true`).
+  passed; a request while one is waiting joins it (`coalesced: true`). 409
+  `bank_connect.capability.disabled` when `POS_ACQUIRING` is turned off on
+  the connection.
   """
   @spec request_sync(BankConnect.client(), String.t()) :: BankConnect.result()
   def request_sync(client, pos_account_id) do

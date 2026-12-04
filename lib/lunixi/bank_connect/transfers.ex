@@ -7,6 +7,8 @@ defmodule Lunixi.BankConnect.Transfers do
   Every call is signed and needs the `bank-connect:transfer` scope; the key
   must have an IP allowlist and the request must come from a listed IP (403
   `bank_connect.auth.ip_allowlist_required` / `bank_connect.auth.ip_not_allowed`).
+  When the feature is turned off on the connection (`capabilityStatus`), the
+  call is 409 `bank_connect.capability.disabled` (`details.capability`).
   With an API key there is no e-mail code: `create/3` answers `SUBMITTED`
   and the transfer is queued for the bank. Follow it with `get/2` or the
   `bank_transfer.*` webhooks (`Lunixi.BankConnect.TransferEvents`). The rail
