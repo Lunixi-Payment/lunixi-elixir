@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.1 — 2026-12-04
+
+- Development dependencies: `yaml_elixir` 2.13.0 (2.12.2 has a medium advisory, EEF-CVE-2026-140436). The package itself is unchanged.
+
 ## 2.4.0 — 2026-12-04
 
 - Bank accounts: provider choice and feature status. `Lunixi.BankConnect.list_banks/2` items carry `providers` — `%{"providerCode", "displayName", "kind"?, "capabilities", "onboardingMode"?, "recommended"}`, the recommended provider first, empty for a `COMING_SOON` bank; the bank's `capabilities` are still those of the recommended provider. `list_connections/2` / `get_connection/2` carry `providerCode`, `providerDisplayName` and `capabilityStatus` (`%{"capability", "status", "reason"?, "since"?}` per feature); `capabilities` now lists only the `ENABLED` features. New values in `Lunixi.BankConnect.Values`: `provider_kinds/0` (`BANK_DIRECT`, `AGGREGATOR`, `SIMULATOR`), `onboarding_modes/0` (`MANUAL`, `API`), `capability_statuses/0` (`ENABLED`, `DISABLED`, `SETUP_REQUIRED`, `BANK_DENIED`, `UNAVAILABLE`), `capability_status_reasons/0` (`merchant_disabled`, `credential_fields`, `signing_certificate`, `provider_denied`, `not_supported_by_provider`) and `status_reason_provider_migrated/0` (`provider_migrated`, the previous connection after a provider change); unknown values are passed through. `POS_ACQUIRING` can now be turned off like every feature but `ACCOUNT_LIST`.
