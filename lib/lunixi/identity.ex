@@ -17,7 +17,9 @@ defmodule Lunixi.Identity do
 
   Agents that call your API or MCP tool without a browser are verified with
   `Lunixi.Identity.Agents.verify/2`; what a user allowed an agent to do is
-  recorded with `Lunixi.Identity.AgentMandates`.
+  recorded with `Lunixi.Identity.AgentMandates`; the user's passkey for
+  confirming a mandate or a held amount is registered with
+  `Lunixi.Identity.AgentConfirmationKeys`.
   """
 
   alias Lunixi.{Page, Routes}

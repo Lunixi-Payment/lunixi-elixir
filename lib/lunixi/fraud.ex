@@ -4,16 +4,36 @@ defmodule Lunixi.Fraud do
 
   UK APP reimbursement claims are opened with `Lunixi.Fraud.UkClaims.open/3`;
   named lists (`@list:<slug>` in rule values) are managed with
-  `Lunixi.Fraud.NamedLists`; webhook event types are in `Lunixi.Fraud.Events`.
+  `Lunixi.Fraud.NamedLists`; past events, outcome labels, list entries and
+  customer profiles are imported with `Lunixi.Fraud.HistoryImports`; webhook
+  event types are in `Lunixi.Fraud.Events`.
+
+  The `evaluate/2` answer may carry `data["warnings"]`
+  (`%{"code" => "field_missing", "field" => ..., "affects" => ...}`): request
+  fields that were missing and the check family that is weaker without them.
+  Informational only, a warning never changes the decision; the values are in
+  `Lunixi.Fraud.DecisionWarningValues`.
   """
-  @fields ~w(integrationMode productContext transactionRef channel surface stage operationKind authModeRequested authModeApplied subMerchantRef subjectType subjectId paymentRail transferDirection merchantGroupIds paymentId payment bankTransfer cryptoTransfer walletOperation billPayment loanApplication payout customer device session merchant mobileApp telemetry metadata identitySnapshot identityAssertion)
+  @fields ~w(integrationMode productContext transactionRef channel surface stage operationKind authModeRequested authModeApplied subMerchantRef subjectType subjectId paymentRail transferDirection merchantGroupIds paymentId payment bankTransfer cryptoTransfer walletOperation billPayment loanApplication payout pointOfSale customer device session merchant mobileApp telemetry metadata identitySnapshot identityAssertion)
   @batch_limit 500
   @event_fields ~w(eventId subjectType eventType occurredAt)
-  @doc "Evaluates a transaction; rejects unknown top-level fields including tenantId."
+  @doc """
+  Evaluates a transaction; rejects unknown top-level fields including tenantId.
+  A card-present transaction sends channel `"card_present"` and `"pointOfSale"`;
+  an unknown `pointOfSale` key returns code `FRAUD_POINT_OF_SALE`
+  (`Lunixi.Fraud.CardPresentValues`).
+  """
   def evaluate(client, body) when is_map(body) do
-    if Enum.all?(Map.keys(body), &(&1 in @fields)),
-      do: Lunixi.Client.request(client, :post, "/api/v1/fraud/decisions/evaluate", body: body),
-      else: Lunixi.Error.invalid("FRAUD_FIELD")
+    cond do
+      not Enum.all?(Map.keys(body), &(&1 in @fields)) ->
+        Lunixi.Error.invalid("FRAUD_FIELD")
+
+      not Lunixi.Fraud.CardPresentValues.valid_point_of_sale?(body["pointOfSale"]) ->
+        Lunixi.Error.invalid("FRAUD_POINT_OF_SALE")
+
+      true ->
+        Lunixi.Client.request(client, :post, "/api/v1/fraud/decisions/evaluate", body: body)
+    end
   end
 
   def evaluate(_, _), do: Lunixi.Error.invalid("FRAUD_OBJECT")

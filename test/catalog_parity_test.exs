@@ -18,6 +18,7 @@ defmodule Lunixi.CatalogParityTest do
     "fraud" => Lunixi.Fraud,
     "fraud.ukClaims" => Lunixi.Fraud.UkClaims,
     "fraud.namedLists" => Lunixi.Fraud.NamedLists,
+    "fraud.historyImports" => Lunixi.Fraud.HistoryImports,
     "paymentLinks" => Lunixi.PaymentLinks,
     "reference" => Lunixi.Reference,
     "physicalPos" => Lunixi.PhysicalPos,
@@ -58,6 +59,7 @@ defmodule Lunixi.CatalogParityTest do
     "identity" => Lunixi.Identity,
     "identity.agents" => Lunixi.Identity.Agents,
     "identity.agentMandates" => Lunixi.Identity.AgentMandates,
+    "identity.agentConfirmationKeys" => Lunixi.Identity.AgentConfirmationKeys,
     "marketplace" => Lunixi.Marketplace
   }
 
@@ -197,6 +199,24 @@ defmodule Lunixi.CatalogParityTest do
           {"NAMED_LIST_UPDATE_FIELDS", NamedListValues.update_fields()},
           {"NAMED_LIST_ITEM_FIELDS", NamedListValues.item_fields()},
           {"NAMED_LIST_REMOVE_FIELDS", NamedListValues.remove_fields()}
+        ] do
+      assert ours == group("fraud", name), name
+    end
+
+    alias Lunixi.Fraud.{DecisionWarningValues, HistoryImportValues}
+
+    for {name, ours} <- [
+          {"HISTORY_IMPORT_KINDS", HistoryImportValues.kinds()},
+          {"HISTORY_IMPORT_STATUSES", HistoryImportValues.statuses()},
+          {"HISTORY_IMPORT_LABEL_OUTCOMES", HistoryImportValues.label_outcomes()},
+          {"HISTORY_IMPORT_LIST_TYPES", HistoryImportValues.list_types()},
+          {"HISTORY_IMPORT_CREATE_FIELDS", HistoryImportValues.create_fields()},
+          {"HISTORY_IMPORT_LABEL_FIELDS", HistoryImportValues.label_fields()},
+          {"HISTORY_IMPORT_LIST_ENTRY_FIELDS", HistoryImportValues.list_entry_fields()},
+          {"HISTORY_IMPORT_CUSTOMER_PROFILE_FIELDS",
+           HistoryImportValues.customer_profile_fields()},
+          {"FRAUD_DECISION_WARNING_CODES", DecisionWarningValues.codes()},
+          {"FRAUD_DECISION_WARNING_AFFECTS", DecisionWarningValues.affects()}
         ] do
       assert ours == group("fraud", name), name
     end
@@ -476,7 +496,36 @@ defmodule Lunixi.CatalogParityTest do
           {"IDENTITY_AGENT_MANDATE_EVIDENCE_STATUSES", Values.agent_mandate_evidence_statuses()},
           {"IDENTITY_AGENT_MANDATE_STATUSES", Values.agent_mandate_statuses()},
           {"IDENTITY_AGENT_MANDATE_REASON_CODES", Values.agent_mandate_reason_codes()},
-          {"IDENTITY_AGENT_CONSUMPTION_SKIP_REASONS", Values.agent_consumption_skip_reasons()}
+          {"IDENTITY_AGENT_CONSUMPTION_SKIP_REASONS", Values.agent_consumption_skip_reasons()},
+          {"IDENTITY_AGENT_ACTION_FAMILIES", Values.agent_action_families()},
+          {"IDENTITY_AGENT_ACTIONS", Values.agent_actions()},
+          {"IDENTITY_AGENT_ACTION_NATURES", Values.agent_action_natures()},
+          {"IDENTITY_AGENT_ACTION_LIMIT_FORMS", Values.agent_action_limit_forms()},
+          {"IDENTITY_AGENT_ACTION_RISKS", Values.agent_action_risks()},
+          {"IDENTITY_AGENT_RESERVATION_OUTCOMES", Values.agent_reservation_outcomes()},
+          {"IDENTITY_AGENT_RESERVATION_STATUSES", Values.agent_reservation_statuses()},
+          {"IDENTITY_AGENT_VERIFY_CONTEXT_FIELDS", Values.agent_verify_context_fields()},
+          {"IDENTITY_AGENT_RESERVATION_COMMIT_FIELDS", Values.agent_reservation_commit_fields()},
+          {"IDENTITY_AGENT_RESERVATION_CONFIRM_FIELDS",
+           Values.agent_reservation_confirm_fields()},
+          {"IDENTITY_AGENT_RESERVATION_RELEASE_FIELDS",
+           Values.agent_reservation_release_fields()},
+          {"IDENTITY_AGENT_RECOMMENDATION_DECISIONS", Values.agent_recommendation_decisions()},
+          {"IDENTITY_AGENT_POLICY_PRESETS", Values.agent_policy_presets()},
+          {"IDENTITY_AGENT_RECOMMENDATION_REASON_CODES",
+           Values.agent_recommendation_reason_codes()},
+          {"IDENTITY_AGENT_CONFIRMATION_REASON_CODES", Values.agent_confirmation_reason_codes()},
+          {"IDENTITY_AGENT_CONFIRMATION_ALGORITHMS", Values.agent_confirmation_algorithms()},
+          {"IDENTITY_AGENT_CONFIRMATION_KEY_STATUSES", Values.agent_confirmation_key_statuses()},
+          {"IDENTITY_AGENT_CONTENT_DIGEST_ALGORITHMS", Values.agent_content_digest_algorithms()},
+          {"IDENTITY_AGENT_CONTENT_DIGEST_REASON_CODES",
+           Values.agent_content_digest_reason_codes()},
+          {"IDENTITY_AGENT_HTTP_SIGNATURE_FIELDS", Values.agent_http_signature_fields()},
+          {"IDENTITY_AGENT_CONFIRMATION_FIELDS", Values.agent_confirmation_fields()},
+          {"IDENTITY_AGENT_CONFIRMATION_KEY_REGISTER_FIELDS",
+           Values.agent_confirmation_key_register_fields()},
+          {"IDENTITY_AGENT_CONFIRMATION_KEY_PUBLIC_KEY_FIELDS",
+           Values.agent_confirmation_key_public_key_fields()}
         ] do
       assert ours == group("identity", name), name
     end
