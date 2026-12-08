@@ -129,6 +129,7 @@ A token, browser completion, HTTP success or `AUTHORIZED` status is **not proof 
 | `Lunixi.Subscriptions` | `create`, `get`, `list`, `cancel`, `pause`, `resume`, `change_plan`, `audit_logs`, `active?`, `terminal?`, `portal_url`; `Plans`, `Customers`, `Cards`, `Invoices`, `Portal`, `Products`, `Features`, `Addons`, `Usage`; `Values`, `Events` |
 | `Lunixi.Kyc` | `create_session`, `get_session`, `list_sessions`, `set_jurisdiction`, `set_primary_document`, `upload_document`, `timeline`, `submit`, `manual_review`, `evidence_request`, `merchant_policy`, `update_merchant_policy`, `rotate_webhook_secret`, `webhook_outbox`, `retry_webhook_event`, `erasure_requests`, `session_terminal?`, `assurance_rank`, `assurance_meets?`; `Values`, `Events` |
 | `Lunixi.Identity` | `analyze_sync`, `analyze`, `account_links`, `get_session`, `related_sessions`, `timeline`, `top_sources`, `list_sessions`, `device_shared?`, `link_reasons` |
+| `Lunixi.Identity.Agents`, `Lunixi.Identity.AgentMandates` | `verify`; `create`, `get`, `list`, `revoke` |
 | `Lunixi.Marketplace` | `create_checkout_intent`, `charge_marketplace_card`, `charge_marketplace_card2d`, `charge_marketplace_card3d`, sub-dealers (`create_dealer`, `bulk_create_dealers`, `list_dealers`, `get_dealer`, `update_dealer_status`, `onboarding_token`, `dealer_application`, `submit_dealer_application`, `set_dealer_terms`, `sign_dealer_contract`, `activate_dealer`, `record_dealer_kyc_result`), `payout_ledger`, `transactions`, `commission_rules`, `upsert_commission_rule`, `preview_commission_rule`, `resolve_commission`, `create_payout`, `mark_payout_paid`, `bulk_mark_payouts_paid`, `audit_log`, `verify_audit_log`, `onboarding_url` |
 | `Lunixi.request` | Signed access to other documented `/api/v1/` merchant APIs |
 | `Lunixi.Webhook` | Raw v2 verification, rotation, freshness and ID/type binding |
@@ -391,6 +392,37 @@ Lunixi.Subscriptions.active?(subscription)
 `Customers.upsert/3` requires `name`, `surname`, `email`, `gsmNumber`, `identityNumber`, `billingAddress`, `billingCity`, `billingCountry` and `billingZipCode` (`billingContactName` and the shipping fields are optional; `phone`, `locale` and `metadata` are not accepted); the gateway answers a missing or invalid field with `Lunixi.Subscriptions.Values.customer_error_codes/0`. Creating a subscription requires a stable key, sent in the header and the body; plan, customer, card, plan-change and charge-retry writes and KYC sessions accept one (1–255 printable characters). Cards are added from the checkout SDK's `paymentMethodToken`; a card number field is refused. `Lunixi.Subscriptions.Portal.create_sdk_session/4` returns the four values the browser portal SDK needs, and `Lunixi.Subscriptions.portal_url/2` the hosted portal URL of a link.
 
 `Lunixi.Kyc.create_session/3` takes `person` or `company` (sent as `customer` with its `customerType`) and `metadata` (sent as `evidenceContextJson`); `list_sessions/2` accepts only `limit` and `cursor`. The `kyc.*` webhook (`Lunixi.Kyc.Events`) is the authority for the result; `Lunixi.Kyc.assurance_meets?/2` compares assurance levels. `Lunixi.Identity` returns device and account-linking signals for a `traceId`, not a verdict; `Lunixi.Identity.device_shared?/2` flags a device used by several accounts.
+
+**Agent verification** (`Lunixi.Identity.Agents`, API key only). When an AI agent calls your API or MCP tool without a browser, forward the HTTP message signature exactly as it reached your server and get evidence back, not a decision; your own rule decides and no payment is started:
+
+```elixir
+{:ok, evidence} =
+  Lunixi.Identity.Agents.verify(client, %{
+    agentProof: %{
+      httpSignature: %{
+        signature: signature_header,
+        signatureInput: signature_input_header,
+        signatureAgent: signature_agent_header,
+        method: "POST",
+        authority: "shop.example.com",
+        path: "/mcp"
+      }
+    },
+    surface: "mcp",
+    idempotencyKey: "order-7f3a-0001",
+    mandateId: mandate_id,
+    amount: "12500",
+    currency: "TRY",
+    subjectRef: "customer-42",
+    consume: true
+  })
+
+# evidence["agent"]["classification"]: "verified_agent", "verification_failed", "none", ...
+```
+
+An agent that cannot be verified is an answer (`verification_failed` or `none`), not an error. Only HTTP message signatures are accepted: `agentProof.botTrust` returns `IDENTITY_AGENT_PROOF_TYPE_UNSUPPORTED` before sending; a missing `agentProof` is sent as `{}`. The idempotency key goes in the body (8–128 of `A-Z a-z 0-9 . _ : -`), not in a header: the same key returns the first answer (`replayed: true`) and never debits a mandate twice; the same key with another request is 409 `identity.agent_verify.idempotency_conflict`. `mandateId` needs `amount`; `amount` and `currency` go together; amounts are canonical minor-unit text. `proof.token` is present only when `proof.verifiable` is true.
+
+**Agent mandates** (`Lunixi.Identity.AgentMandates`) record what a user allowed an agent to do: `create(client, %{subject: %{type: "account", id: ...}, agent: %{issuerId: ...}, limits: %{perTransactionMax: "50000", totalMax: "200000", currency: "TRY"}, validUntil: ~U[2027-01-08 00:00:00Z]})`, `get(client, mandate_id)`, `list(client, limit: 20, status: "active")` (`%Lunixi.Page{}`, newest first; send `next_cursor` back as `cursor`) and `revoke(client, mandate_id, reason: "user_request")`. `perTransactionMax` cannot exceed `totalMax`. A mandate that is not found (or another merchant's) is `{:error, %Lunixi.Error{kind: :api, status: 404, code: "identity.agent_mandate.not_found"}}`, although the gateway answers it with HTTP 200. Requests are checked before sending; `Lunixi.Error.fields` names the field, never its value. Values: `Lunixi.Identity.Values` (`agent_surfaces/0`, `agent_product_contexts/0`, `agent_classifications/0`, `agent_error_codes/0` …).
 
 ```elixir
 sellers = [

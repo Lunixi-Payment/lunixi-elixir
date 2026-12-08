@@ -14,6 +14,10 @@ defmodule Lunixi.Identity do
   anything is sent (`IDENTITY_FIELD`, `IDENTITY_REQUIRED`, `IDENTITY_VALUE`,
   `IDENTITY_FILTER`). Calls return the envelope's `data`; `list_sessions/2`
   returns `{:ok, %Lunixi.Page{}}`.
+
+  Agents that call your API or MCP tool without a browser are verified with
+  `Lunixi.Identity.Agents.verify/2`; what a user allowed an agent to do is
+  recorded with `Lunixi.Identity.AgentMandates`.
   """
 
   alias Lunixi.{Page, Routes}

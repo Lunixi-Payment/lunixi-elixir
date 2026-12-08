@@ -3,7 +3,8 @@ defmodule Lunixi.Fraud do
   Typed fraud evaluation/event operations. Tenant identity always comes from credentials.
 
   UK APP reimbursement claims are opened with `Lunixi.Fraud.UkClaims.open/3`;
-  webhook event types are in `Lunixi.Fraud.Events`.
+  named lists (`@list:<slug>` in rule values) are managed with
+  `Lunixi.Fraud.NamedLists`; webhook event types are in `Lunixi.Fraud.Events`.
   """
   @fields ~w(integrationMode productContext transactionRef channel surface stage operationKind authModeRequested authModeApplied subMerchantRef subjectType subjectId paymentRail transferDirection merchantGroupIds paymentId payment bankTransfer cryptoTransfer walletOperation billPayment loanApplication payout customer device session merchant mobileApp telemetry metadata identitySnapshot identityAssertion)
   @batch_limit 500

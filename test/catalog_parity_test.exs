@@ -17,6 +17,7 @@ defmodule Lunixi.CatalogParityTest do
     "payments.connections" => Lunixi.Payments.Connections,
     "fraud" => Lunixi.Fraud,
     "fraud.ukClaims" => Lunixi.Fraud.UkClaims,
+    "fraud.namedLists" => Lunixi.Fraud.NamedLists,
     "paymentLinks" => Lunixi.PaymentLinks,
     "reference" => Lunixi.Reference,
     "physicalPos" => Lunixi.PhysicalPos,
@@ -55,6 +56,8 @@ defmodule Lunixi.CatalogParityTest do
     "subscriptions.usage" => Lunixi.Subscriptions.Usage,
     "kyc" => Lunixi.Kyc,
     "identity" => Lunixi.Identity,
+    "identity.agents" => Lunixi.Identity.Agents,
+    "identity.agentMandates" => Lunixi.Identity.AgentMandates,
     "marketplace" => Lunixi.Marketplace
   }
 
@@ -177,6 +180,23 @@ defmodule Lunixi.CatalogParityTest do
           {"UK_CLAIM_SCAM_TYPES", UkClaimValues.scam_types()},
           {"UK_CLAIM_SCHEMES", UkClaimValues.schemes()},
           {"UK_CLAIM_DEADLINE_KINDS", UkClaimValues.deadline_kinds()}
+        ] do
+      assert ours == group("fraud", name), name
+    end
+
+    alias Lunixi.Fraud.NamedListValues
+
+    for {name, ours} <- [
+          {"NAMED_LIST_VALUE_KINDS", NamedListValues.value_kinds()},
+          {"NAMED_LIST_PERSONAL_DATA_KINDS", NamedListValues.personal_data_kinds()},
+          {"NAMED_LIST_ITEM_VERDICTS", NamedListValues.item_verdicts()},
+          {"NAMED_LIST_ITEM_REASONS", NamedListValues.item_reasons()},
+          {"NAMED_LIST_SCOPES", NamedListValues.scopes()},
+          {"NAMED_LIST_STATUSES", NamedListValues.statuses()},
+          {"NAMED_LIST_CREATE_FIELDS", NamedListValues.create_fields()},
+          {"NAMED_LIST_UPDATE_FIELDS", NamedListValues.update_fields()},
+          {"NAMED_LIST_ITEM_FIELDS", NamedListValues.item_fields()},
+          {"NAMED_LIST_REMOVE_FIELDS", NamedListValues.remove_fields()}
         ] do
       assert ours == group("fraud", name), name
     end
@@ -446,6 +466,28 @@ defmodule Lunixi.CatalogParityTest do
     alias Lunixi.Identity.Values
     assert_routes(Values.routes(), group("identity", "IDENTITY_ROUTES"))
     assert Values.analyze_fields() == group("identity", "IDENTITY_ANALYZE_FIELDS")
+
+    for {name, ours} <- [
+          {"IDENTITY_AGENT_VERIFY_FIELDS", Values.agent_verify_fields()},
+          {"IDENTITY_AGENT_MANDATE_CREATE_FIELDS", Values.agent_mandate_create_fields()},
+          {"IDENTITY_AGENT_SURFACES", Values.agent_surfaces()},
+          {"IDENTITY_AGENT_PRODUCT_CONTEXTS", Values.agent_product_contexts()},
+          {"IDENTITY_AGENT_CLASSIFICATIONS", Values.agent_classifications()},
+          {"IDENTITY_AGENT_MANDATE_EVIDENCE_STATUSES", Values.agent_mandate_evidence_statuses()},
+          {"IDENTITY_AGENT_MANDATE_STATUSES", Values.agent_mandate_statuses()},
+          {"IDENTITY_AGENT_MANDATE_REASON_CODES", Values.agent_mandate_reason_codes()},
+          {"IDENTITY_AGENT_CONSUMPTION_SKIP_REASONS", Values.agent_consumption_skip_reasons()}
+        ] do
+      assert ours == group("identity", name), name
+    end
+
+    for {constant, code} <- group("identity", "IdentityAgentErrorCode") do
+      key = constant |> String.downcase() |> String.to_atom()
+      assert Keyword.fetch!(Values.agent_error_codes(), key) == code, constant
+    end
+
+    assert Enum.sort(Keyword.values(Values.agent_error_codes())) ==
+             enum_values("identity", "IdentityAgentErrorCode")
   end
 
   # ── Marketplace ─────────────────────────────────────────────────────────
