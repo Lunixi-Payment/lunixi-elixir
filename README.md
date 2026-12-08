@@ -129,7 +129,7 @@ A token, browser completion, HTTP success or `AUTHORIZED` status is **not proof 
 | `Lunixi.Subscriptions` | `create`, `get`, `list`, `cancel`, `pause`, `resume`, `change_plan`, `audit_logs`, `active?`, `terminal?`, `portal_url`; `Plans`, `Customers`, `Cards`, `Invoices`, `Portal`, `Products`, `Features`, `Addons`, `Usage`; `Values`, `Events` |
 | `Lunixi.Kyc` | `create_session`, `get_session`, `list_sessions`, `set_jurisdiction`, `set_primary_document`, `upload_document`, `timeline`, `submit`, `manual_review`, `evidence_request`, `merchant_policy`, `update_merchant_policy`, `rotate_webhook_secret`, `webhook_outbox`, `retry_webhook_event`, `erasure_requests`, `session_terminal?`, `assurance_rank`, `assurance_meets?`; `Values`, `Events` |
 | `Lunixi.Identity` | `analyze_sync`, `analyze`, `account_links`, `get_session`, `related_sessions`, `timeline`, `top_sources`, `list_sessions`, `device_shared?`, `link_reasons` |
-| `Lunixi.Identity.Agents`, `Lunixi.Identity.AgentMandates`, `Lunixi.Identity.AgentConfirmationKeys` | `verify`, `commit_reservation`, `release_reservation`, `create_reservation_confirmation_challenge`, `list_verifications`, `get_verification`, `get_policy`, `arguments_digest`, `content_digest`; `create`, `create_confirmation_challenge`, `get`, `list`, `list_reservations`, `revoke`; `register`, `list`, `revoke` |
+| `Lunixi.Identity.Agents`, `Lunixi.Identity.AgentMandates`, `Lunixi.Identity.AgentConfirmationKeys` | `verify`, `commit_reservation`, `release_reservation`, `create_reservation_confirmation_challenge`, `get_reservation_receipt`, `verify_confirmation_challenge`, `list_verifications`, `get_verification`, `get_policy`, `arguments_digest`, `content_digest`; `create`, `create_confirmation_challenge`, `get`, `list`, `list_reservations`, `revoke`; `register`, `list`, `revoke` |
 | `Lunixi.Marketplace` | `create_checkout_intent`, `charge_marketplace_card`, `charge_marketplace_card2d`, `charge_marketplace_card3d`, sub-dealers (`create_dealer`, `bulk_create_dealers`, `list_dealers`, `get_dealer`, `update_dealer_status`, `onboarding_token`, `dealer_application`, `submit_dealer_application`, `set_dealer_terms`, `sign_dealer_contract`, `activate_dealer`, `record_dealer_kyc_result`), `payout_ledger`, `transactions`, `commission_rules`, `upsert_commission_rule`, `preview_commission_rule`, `resolve_commission`, `create_payout`, `mark_payout_paid`, `bulk_mark_payouts_paid`, `audit_log`, `verify_audit_log`, `onboarding_url` |
 | `Lunixi.request` | Signed access to other documented `/api/v1/` merchant APIs |
 | `Lunixi.Webhook` | Raw v2 verification, rotation, freshness and ID/type binding |
@@ -391,7 +391,7 @@ Lunixi.Subscriptions.active?(subscription)
 
 `Customers.upsert/3` requires `name`, `surname`, `email`, `gsmNumber`, `identityNumber`, `billingAddress`, `billingCity`, `billingCountry` and `billingZipCode` (`billingContactName` and the shipping fields are optional; `phone`, `locale` and `metadata` are not accepted); the gateway answers a missing or invalid field with `Lunixi.Subscriptions.Values.customer_error_codes/0`. Creating a subscription requires a stable key, sent in the header and the body; plan, customer, card, plan-change and charge-retry writes and KYC sessions accept one (1–255 printable characters). Cards are added from the checkout SDK's `paymentMethodToken`; a card number field is refused. `Lunixi.Subscriptions.Portal.create_sdk_session/4` returns the four values the browser portal SDK needs, and `Lunixi.Subscriptions.portal_url/2` the hosted portal URL of a link.
 
-`Lunixi.Kyc.create_session/3` takes `person` or `company` (sent as `customer` with its `customerType`) and `metadata` (sent as `evidenceContextJson`); `list_sessions/2` accepts only `limit` and `cursor`. The `kyc.*` webhook (`Lunixi.Kyc.Events`) is the authority for the result; `Lunixi.Kyc.assurance_meets?/2` compares assurance levels. `Lunixi.Identity` returns device and account-linking signals for a `traceId`, not a verdict; `Lunixi.Identity.device_shared?/2` flags a device used by several accounts.
+`Lunixi.Kyc.create_session/3` takes `person` or `company` (sent as `customer` with its `customerType`) and `metadata` (sent as `evidenceContextJson`); `list_sessions/2` accepts only `limit` and `cursor`. The `kyc.*` webhook (`Lunixi.Kyc.Events`) is the authority for the result; `Lunixi.Kyc.assurance_meets?/2` compares assurance levels. `Lunixi.Identity` returns device and account-linking signals for a `traceId`, not a verdict; `Lunixi.Identity.device_shared?/2` flags a device used by several accounts. `analyze_sync/2` / `analyze/2` send a replay-protection `requestNonce` (1-200 characters); the SDK generates one per call when you give none (the server refuses a synchronous analysis without it, `identity.analysis.nonce_required`). A repeated attempt of the same call carries the same nonce and gets the stored result; a nonce reused with a different body is refused (`identity.analysis.nonce_reuse`).
 
 **Agent verification** (`Lunixi.Identity.Agents`, API key only). When an AI agent calls your API or MCP tool without a browser, forward the HTTP message signature exactly as it reached your server and get evidence back, not a decision; your own rule decides and no payment is started:
 
@@ -424,7 +424,7 @@ An agent that cannot be verified is an answer (`verification_failed` or `none`),
 
 **Agent mandates** (`Lunixi.Identity.AgentMandates`) record what a user allowed an agent to do: `create(client, %{subject: %{type: "account", id: ...}, agent: %{issuerId: ...}, limits: %{perTransactionMax: "50000", totalMax: "200000", currency: "TRY"}, validUntil: ~U[2027-01-08 00:00:00Z]})`, `get(client, mandate_id)`, `list(client, limit: 20, status: "active")` (`%Lunixi.Page{}`, newest first; send `next_cursor` back as `cursor`) and `revoke(client, mandate_id, reason: "user_request")`. `perTransactionMax` cannot exceed `totalMax`. A mandate that is not found (or another merchant's) is `{:error, %Lunixi.Error{kind: :api, status: 404, code: "identity.agent_mandate.not_found"}}` (the gateway answers HTTP 404). Requests are checked before sending; `Lunixi.Error.fields` names the field, never its value. Values: `Lunixi.Identity.Values` (`agent_surfaces/0`, `agent_product_contexts/0`, `agent_classifications/0`, `agent_error_codes/0` …).
 
-**Action scope and two-step reservation.** A mandate can list the actions an agent may take (`actions`, each with its own limits and a `requiresConfirmation` flag), the tools (`tools`), the host (`audience`), limits per time window (`velocity`) and a confirmation threshold (`confirmationAbove`, minor-unit text; `"0"` is valid). Action codes of catalog version 1 are in `Lunixi.Identity.Values.agent_actions/0` (`transfer.fast`, `account.transactions_read`, …); an unknown `<family>.<type>` code or `custom:<name>` is accepted too. Mandates without these fields behave as before. With `reserve: true`, `verify/2` holds the amount (or count) instead of debiting it; confirm the hold once your tool succeeded, give it back when it failed:
+**Action scope and two-step reservation.** A mandate can list the actions an agent may take (`actions`, each with its own limits and a `requiresConfirmation` flag), the tools (`tools`), the host (`audience`), limits per time window (`velocity`) and a confirmation threshold (`confirmationAbove`, minor-unit text; `"0"` is valid). Action codes of catalog version 2 (`Lunixi.Identity.Values.agent_action_catalog_version/0`) are in `Lunixi.Identity.Values.agent_actions/0` (`transfer.fast`, `account.transactions_read`, …); an unknown `<family>.<type>` code or `custom:<name>` is accepted too. Mandates without these fields behave as before. With `reserve: true`, `verify/2` holds the amount (or count) instead of debiting it; confirm the hold once your tool succeeded, give it back when it failed:
 
 ```elixir
 args = %{amount: "12500", currency: "TRY", iban: "TR000000000000000000000001"}
@@ -470,6 +470,8 @@ end
 
 `reserve` and `consume` cannot both be true; `reserveTtlSeconds` (10–900, default 300) only with `reserve`. A hold that is neither committed nor released is given back when it expires. `amount` is not needed with `mandateId` when `action` is given (actions that move no money); `context` also takes `accountRef`, `lookbackDays`, `instrumentRef` and `institutionRef` for actions limited by data scope or an allow-list. Commit needs the same amount and digest as the hold; a hold that was not committed or released is `{:ok, %{"applied" => false, "outcome" => ...}}` (`Lunixi.Identity.Values.agent_reservation_outcomes/0`), not an error. A reservation that is not found is `{:error, %Lunixi.Error{kind: :api, status: 404, code: "identity.agent_mandate.reservation_not_found"}}`. The mandate is evidence: it does not start or stop a payment.
 
+**Integrity.** `integrity: %{requireBodyBound: true}` on create makes the mandate refuse a call whose agent signature does not cover the request body (send `contentDigest` and `bodyDigest`, see below): nothing is debited or held and the reason is `body_not_bound`. `requireBodyBound` on an action overrides it for that action type. The mandate answer shows `integrity` and `actions[].requireBodyBound` when set.
+
 **User confirmation with a passkey.** A mandate (or an action of it, or an amount above `confirmationAbove`) can ask for the user's own confirmation. The user confirms with a passkey on your domain; Lunixi verifies the assertion against the public key you registered:
 
 ```elixir
@@ -486,11 +488,21 @@ end
 alias Lunixi.Identity.Agents
 # 1. verify/2 with reserve: true held the amount (reservation_id = its reservationId)
 
-# 2. The user confirms the held amount: get a single-use challenge (5 minutes) ...
-{:ok, challenge} = Agents.create_reservation_confirmation_challenge(client, reservation_id)
+# 2. The user confirms the held amount: get a single-use challenge (5 minutes), derived from
+#    this transaction. The recipient is masked by you (at most 6 digits) and not stored.
+{:ok, challenge} =
+  Agents.create_reservation_confirmation_challenge(client, reservation_id,
+    recipientDisplay: "TR** **** **** **** **** **26"
+  )
 
-# ... your page runs the passkey prompt with challenge["challenge"] (navigator.credentials.get)
-# and posts the assertion back, base64url as the browser returned it.
+# Never prompt for a challenge that is not bound to its context, or not to your transaction.
+true = Agents.verify_confirmation_challenge(challenge)
+%{"reservationId" => ^reservation_id, "amount" => "12500"} = challenge["context"]
+
+# ... your page first shows challenge["statement"] exactly as returned (action, amount,
+# currency, recipient, agentPublisher); only when the user accepts it does it run the passkey
+# prompt with challenge["challenge"] (navigator.credentials.get) and post the assertion back,
+# base64url as the browser returned it.
 {:ok, %{"userConfirmed" => true}} =
   Agents.confirm_reservation(client, reservation_id,
     idempotencyKey: "transfer-42-confirm",
@@ -507,18 +519,32 @@ alias Lunixi.Identity.Agents
 # 3. Your tool runs; 4. commit without an assertion, or release on failure (the amount comes back).
 case run_transfer(args) do
   :ok ->
+    # The binding fields are optional; each is compared with the confirmed hold only when given.
     Agents.commit_reservation(client, reservation_id,
       amount: "12500",
       argumentsDigest: digest,
-      idempotencyKey: "transfer-42-commit"
+      idempotencyKey: "transfer-42-commit",
+      currency: "TRY",
+      action: "transfer.fast",
+      recipientRef: "payee-001",
+      agentKeyId: "agent-key-2026-01"
     )
+
+    # 5. The receipt stored at commit.
+    {:ok, _receipt} = Agents.get_reservation_receipt(client, reservation_id)
 
   {:error, _} ->
     Agents.release_reservation(client, reservation_id, idempotencyKey: "transfer-42-release")
 end
 ```
 
-`confirm_reservation/3` verifies the assertion and records it on the hold; the hold stays `reserved` until you commit or release it (or it expires). Outcomes: `confirmed`, `confirmation_invalid` (with `confirmationReason`; the hold stays open), `reservation_expired`, `reservation_committed`, `reservation_released`; a hold that is already confirmed answers `confirmed` with `"applied" => false`. Every step answer (commit, confirm, release) carries `userConfirmed`. `commit_reservation/3` also takes `confirmation` directly, for a one-call commit. A mandate is confirmed the same way: `Lunixi.Identity.AgentMandates.create_confirmation_challenge(client, request)` with the create request you are about to send (its `confirmation` is not sent), then `create(client, Map.put(request, :confirmation, ...))` with exactly the same request; an assertion that is not accepted creates no mandate (`:api` error, 400, `identity.agent_mandate.confirmation_invalid`, `details.reason`). Without `confirmation`, a commit of a hold that needs it answers `outcome: "confirmation_required"` and the hold stays open; a one-step debit (`consume: true`) is refused with `confirmation_required`. `confirmationReason` of `confirmation_invalid` is one of `Lunixi.Identity.Values.agent_confirmation_reason_codes/0`. The SDK checks the shape and sizes of the assertion only. `AgentConfirmationKeys.list(client, subject: ..., status: "active")` (the customer id travels in the body) and `revoke(client, key_id)` manage the keys; a key never carries the public key or the raw credential id. `AgentMandates.list_reservations(client, mandate_id, status: "reserved")` lists the holds of a mandate. A mandate carries `userConfirmation` (`method`, `confirmed`, `confirmedAt`, `credentialIdHash`); after the customer's data was erased `subject.hash` is `nil` and `subjectErasedAt` is set. A mandate limited to one agent actor (`agent.actorId`) refuses a call that does not present that actor (`agent_mismatch`).
+The reservation challenge is derived: `challenge` = base64url(SHA-256(`serverNonce` bytes ‖ `contextDigest` bytes)) and `contextDigest` = SHA-256 of the canonical JSON of `context` (mandate, reservation, action, amount, currency, recipient hash when the hold has one, arguments digest, agent publisher, agent key, expiry). `Agents.verify_confirmation_challenge/1` recomputes both and compares them in constant time; a context whose `typ` is not `agent_confirmation_context`, whose `v` is not 1 or with a member that is not a string or null does not verify, and `contextDigest` may be left out. It does not check that the context is your transaction, so compare `context` with your own record. `Agents.confirmation_context_digest/1` and `Agents.derive_confirmation_challenge/2` compute the two values on their own. Show `statement` (`action`, `amount`, `currency`, `recipient` when you sent one, `agentPublisher`) to the user before the passkey prompt, exactly as returned. A `recipientDisplay` is sent as given (the server trims it). One that is longer than 128 characters, blank, carries a control character or more than 6 digits is `{:error, %Lunixi.Error{kind: :invalid, code: "IDENTITY_VALUE", fields: ["recipientDisplay"]}}` before sending (never the value).
+
+Commit binding: `currency`, `action`, `recipientRef` (hashed by the server, never stored) and `agentKeyId` (the `keyid` of the agent call that runs the tool) are checked only when given. A mismatch is `{:ok, %{"applied" => false, "outcome" => "currency_mismatch" | "action_mismatch" | "recipient_mismatch" | "agent_key_mismatch"}}`; the hold stays open.
+
+Receipt: `Agents.get_reservation_receipt/2` returns the receipt stored at commit: `receipt` (the agent verification with `verificationId`, `bodyBound` and the signature digest; the hold; the user's confirmation with the credential hash, challenge, context and statement digests; the commit time), `receiptDigest` (SHA-256 of its canonical JSON), `signingAlg`, `verifiable`, and `receiptJws` / `signingKid` only when `verifiable` (asymmetric signature). After the customer's data was erased `receipt` is `nil` and `subjectErasedAt` is set. A hold without a receipt (not committed) is an `:api` error with status 404 and code `identity.agent_mandate.receipt_not_found`.
+
+`confirm_reservation/3` verifies the assertion and records it on the hold; the hold stays `reserved` until you commit or release it (or it expires). Outcomes: `confirmed`, `confirmation_invalid` (with `confirmationReason`; the hold stays open), `reservation_expired`, `reservation_committed`, `reservation_released`; a hold that is already confirmed answers `confirmed` with `"applied" => false`. Every step answer (commit, confirm, release) carries `userConfirmed`. `commit_reservation/3` also takes `confirmation` directly, for a one-call commit. A mandate is confirmed the same way: `Lunixi.Identity.AgentMandates.create_confirmation_challenge(client, request)` with the create request you are about to send (its `confirmation` is not sent), then `create(client, Map.put(request, :confirmation, ...))` with exactly the same request; an assertion that is not accepted creates no mandate (`:api` error, 400, `identity.agent_mandate.confirmation_invalid`, `details.reason`). Without `confirmation`, a commit of a hold that needs it answers `outcome: "confirmation_required"` and the hold stays open; a one-step debit (`consume: true`) is refused with `confirmation_required`. `confirmationReason` of `confirmation_invalid` is one of `Lunixi.Identity.Values.agent_confirmation_reason_codes/0`. The SDK checks the shape and sizes of the assertion only. `AgentConfirmationKeys.list(client, subject: ..., status: "active")` (the customer id travels in the body) and `revoke(client, key_id)` manage the keys; a key never carries the public key or the raw credential id. `AgentMandates.list_reservations(client, mandate_id, status: "reserved")` lists the holds of a mandate. A mandate carries `userConfirmation` (`method`, `confirmed`, `confirmedAt`, `credentialIdHash`); after the customer's data was erased `subject.hash` is `nil` and `subjectErasedAt` is set. A mandate is granted to the publisher's agent (`agent.issuerId`); `agent.actorId` is not accepted on create (`IDENTITY_AGENT_ACTOR_NOT_SUPPORTED`; the server refuses it). Mandates created earlier with an actor still show `agent.actorId` and refuse a call that does not present that actor (`agent_mismatch`).
 
 **Request body, policy recommendation and verification records.** When the agent's signature covers its request body, send the agent's `Content-Digest` header and your own digest of the body you received; `bodyBound` in the answer tells whether the body is the one the agent signed:
 
@@ -543,6 +569,125 @@ end
 ```
 
 `content_digest/1` returns `{:ok, "sha-256=:<base64>:"}` over the body bytes; the raw body is never sent. `recommendation` (`decision`: `allow`, `deny`, `require_confirmation`; `reasonCodes`; `policy`; `policyVersion`; with the `observe` policy also `wouldDecide`) is advice about the agent's call: it never starts or stops a payment and is not a fraud decision; your own rule still decides. A hold made by the same call stays held even when the decision is `deny`: release it yourself. `Agents.get_policy(client)` returns the policy you chose (`policy` is `nil` when none). `Agents.list_verifications(client, classification: ..., mandateId: ..., action: ..., recommendation: ..., createdFrom: ..., createdTo: ...)` and `Agents.get_verification(client, verification_id)` read the durable record of every verification; a record that is not found is `{:error, %Lunixi.Error{kind: :api, status: 404, code: "identity.agent_verification.not_found"}}`.
+
+**Agent sessions.** An agent can log in with the user's mandate instead of the user's password. `open_session/2` verifies the agent's signature, debits one `auth.login` from the mandate and opens a short-lived session bound to the mandate, the customer and the agent (publisher and signing key). On each later call, `introspect_session/2` (or `verify/2` with `sessionToken`) tells whether the session is still valid and whether the calling agent is the one that opened it. Lunixi only records the session and reports its state: whether to let the agent in is your decision, and your own site session is not touched.
+
+```elixir
+alias Lunixi.Identity.Agents
+
+# Login: the agent signed its login request to your server.
+{:ok, %{"session" => session}} =
+  Agents.open_session(client, %{
+    agentProof: %{httpSignature: login_signature},
+    surface: "mcp",
+    mandateId: mandate_id,
+    subjectRef: "customer-42",
+    idempotencyKey: "login-42-0001",
+    ttlSeconds: 900,
+    idleTimeoutSeconds: 300,
+    context: %{toolName: "login"}
+  })
+
+# Gate on session["opened"], not on HTTP 200.
+case session do
+  %{"opened" => true, "tokenReturned" => true, "id" => id, "token" => token} ->
+    # The token is returned once. Keep it on your server (encrypted at rest), never in a URL or a log.
+    :ok = MyApp.AgentSessions.save("customer-42", id, token)
+
+  %{"opened" => true} ->
+    # A replay of the same idempotencyKey: no token; use the one from the first answer.
+    :ok
+
+  %{"opened" => false, "reason" => reason} ->
+    refuse_login(reason)
+end
+
+# Each later agent call: the agent presents the token; check it with the signature of this call.
+{:ok, %{"session" => state}} =
+  Agents.introspect_session(client, %{
+    sessionToken: presented_token,
+    agentProof: %{httpSignature: call_signature}
+  })
+
+case state do
+  %{"status" => "active", "binding" => "matched"} -> :ok
+  # ended, expired, not_found, or another agent presented the token
+  _ -> refuse_call()
+end
+
+# Logout.
+{:ok, _} = Agents.end_session(client, session["id"], endReason: "logout")
+```
+
+The mandate must be created with action catalog version 2 or later and allow `auth.login` (`Lunixi.Identity.Values.agent_actions/0`: `auth.login`, `auth.token_refresh`, `auth.logout`, `auth.signup`, `auth.password_reset`, `auth.session_list`; nature `access`); a mandate created earlier answers `"opened" => false` with `catalog_version_unsupported`, a mandate with 10 open sessions `session_limit`. A replay with the same `idempotencyKey` returns the same session id with `"tokenReturned" => false` and no `token` (`"replayed" => true`). `ttlSeconds` is 60–86400 (default 900, never past the mandate's `validUntil`); `idleTimeoutSeconds` is 60–3600 and is renewed on every valid use. `verify/2` with `sessionToken` answers `session` (`status`, `binding`) and does not debit or hold when the session is not active (`session_not_active`) or the calling agent did not open it (`session_binding_mismatch`); with an agent policy these are also recommendation reason codes. `Agents.list_verifications(client, sessionId: id)` filters the records, and each record carries `sessionId`. `introspect_session/2` answers `not_found` for an unknown token and for another merchant's token alike; `binding` (`Lunixi.Identity.Values.agent_session_bindings/0`) is present only when you sent `agentProof`. `Agents.refresh_session(client, session_id, idempotencyKey: ..., ttlSeconds: ...)` extends an active session (the token does not change; the mandate must allow `auth.token_refresh`); `"refreshed" => false` is an answer with a `reason`. `Agents.end_session(client, session_id)` is idempotent (`"ended" => false` when already over); `endReason` is `logout` (default) or `ended_by_merchant`. Revoking the mandate or erasing the customer ends its sessions at once. `Lunixi.Identity.AgentMandates.list_sessions(client, mandate_id, status: "active")` lists the sessions of a mandate (never the token). A bad token is `IDENTITY_VALUE` with `fields: ["sessionToken"]`: the token never appears in an error or a URL; the answer of `open_session/2` is a plain map that holds it: do not log it.
+
+**One customer's mandates.** `Lunixi.Identity.AgentMandates.search(client, subjectRef: ..., status: ..., issuerId: ..., limit: ..., cursor: ...)` lists every mandate one customer granted (delegated mandates of the same customer included), newest first, as `%Lunixi.Page{}` like `list/2`. The customer id travels in the request body, never in a URL, and Lunixi does not store it; `subjectRef` is checked like `revoke_all/2`. For the next page send the same request with `cursor: page.next_cursor` while `page.has_more`.
+
+```elixir
+{:ok, page} = Lunixi.Identity.AgentMandates.search(client, subjectRef: "customer-42", status: "active", limit: 50)
+Enum.each(page.items, fn mandate -> IO.puts(mandate["id"]) end)
+```
+
+**Emergency stop and bulk revoke.** The emergency stop suspends every agent operation of your account at once; bulk revoke withdraws every mandate of one customer or of one agent publisher.
+
+```elixir
+alias Lunixi.Identity.{AgentMandates, Agents}
+
+# Stop: no agent debit, hold, confirmation, commit, session opening or refresh until you resume.
+{:ok, _} = Agents.set_emergency_stop(client, suspended: true, reason: "suspected agent abuse")
+
+# Revoke every mandate of one customer (or issuerId: every mandate granted to one publisher), 500 per call.
+revoke_all = fn revoke_all ->
+  case AgentMandates.revoke_all(client, subjectRef: "customer-42", reason: "customer_request") do
+    {:ok, %{"hasMore" => true}} -> revoke_all.(revoke_all) # the same request again while hasMore is true
+    other -> other
+  end
+end
+
+{:ok, _} = revoke_all.(revoke_all)
+
+# Resume.
+{:ok, _} = Agents.set_emergency_stop(client, suspended: false)
+```
+
+While the stop is on, a debit or hold answers `agent_operations_suspended` (mandate outcome, `mandateConsumption.skippedReason`), commit and confirm answer the outcome `agent_operations_suspended` with the hold left open, and opening or refreshing a session is refused with the same reason. `verify/2` still returns evidence about who the agent is; with an agent policy the recommendation is `deny` with `agent_operations_suspended`. Ending sessions, revoking mandates and releasing holds keep working. `reason` is required when turning the stop on (`IDENTITY_REQUIRED` with `fields: ["reason"]`; at most 256 characters; a blank reason is not sent when turning the stop off); setting the current state again changes nothing (`"changed" => false`). `Agents.get_emergency_stop(client)` answers who changed it, when and why, with recent changes; policy history entries written by the stop carry `"change" => "emergency_stop"`. `revoke_all/2` takes exactly one of `subjectRef` and `issuerId` (refused before sending otherwise); each mandate is revoked like `revoke/3`: its open holds are released (`releaseReason` `mandate_revoked`), its sessions end and its delegated mandates are revoked too, at most `Lunixi.Identity.Values.agent_revoke_all_batch_limit/0` (500) per call.
+
+**Delegation chains.** A mandate created with `delegation: %{allowed: true, maxDepth: 2}` lets its agent hand a narrower mandate to another publisher's agent. You create the delegated mandate on behalf of the delegating agent, forwarding that agent's signature:
+
+```elixir
+{:ok, child} =
+  AgentMandates.create_delegation(client, parent_mandate_id, %{
+    subject: %{type: "account", id: "customer-42"},
+    agent: %{issuerId: "partner-agent.example"}, # the publisher receiving the delegation
+    limits: %{perTransactionMax: "10000", totalMax: "50000", currency: "TRY"},
+    validUntil: "2027-01-15T00:00:00Z",
+    agentProof: %{httpSignature: delegating_agent_signature}, # verified like verify/2, replay-protected
+    idempotencyKey: "deleg-42-0001"
+  })
+
+# child: "parentMandateId", "rootMandateId", "depth", "delegatedByIssuerId", "replayed"
+```
+
+The delegated mandate must fit inside its parent: same customer and currency, scope a subset, every limit at most the parent's, validity inside the parent's, depth at most `delegation.maxDepth` (1–3; the root is depth 0). Constraints you leave out (count, lists, tools, actions, windows, confirmation threshold, body rule) are inherited from the parent by the server; the money limits follow the same rule as a create (left out only for catalog actions alone). Every use of the delegated mandate also counts against every ancestor; a refusal anywhere in the chain carries `refusedByMandateId` (and reasons `parent_not_active`, `issuer_inactive`). A refusal is an `:api` error 400 `identity.agent_mandate.delegation_refused` with `details.field` and `details.reason` (`Lunixi.Identity.Values.agent_delegation_refusal_reasons/0`); a delegated mandate takes no passkey `confirmation`. `AgentMandates.get_chain(client, mandate_id)` answers the ancestors (root first) and the direct delegated mandates (ids, depth, status, publishers only); `AgentMandates.list(client, parentMandateId: id)` pages through the direct delegated mandates. The receipt of a hold committed under a delegated mandate carries `chain`; an ancestor's reservation list shows the mirror of that hold with `delegatedFromMandateId`.
+
+**Mandates that move no money.** When every action of a mandate moves no amount (data reads, access, settings), `limits` may be left out: `AgentMandates.create(client, %{subject: ..., agent: ..., actions: [%{code: "account.balance_read"}], validUntil: ...})`. Leaving the money limits out needs `actions` made of catalog codes only (`Lunixi.Identity.Values.agent_actions/0`, no `custom:` or unknown code; otherwise `IDENTITY_REQUIRED` with `fields: ["limits"]`), and then `confirmationAbove` and `velocity[].maxAmount` are refused before sending; which catalog actions carry no amount is the server's decision. Such a mandate refuses any use with an amount (`amount_not_allowed`), and its answer has `limits.perTransactionMax`, `totalMax` and `currency` `nil`: match on `nil` before reading them.
+
+**Trust layers and agent history.** "Verified" is not the same as "trusted": a verified publisher signature says who the agent is, not that it behaves well. Add `include: ["trust", "agentHistory"]` to `verify/2`: the answer then names the layers separately (`trust`: `publisher` — `verified`, `unverified` or `failed` —, `session`, `bodyBound`, `userConfirmed`, `history`) and adds the facts your account has about the publisher (`agentHistory`, `nil` when unknown). History is facts, not a score: first and last seen, verifications and failed proofs for the last 24 hours and 30 days (this call excluded); no customer data, and it does not change the recommendation. With more than 10,000 verifications in 30 days `windowCapped` is true and the 30-day counts are a lower bound. `Agents.get_issuer_history(client, "agent.example", keyId: "agent-key-2026-01")` answers the full facts of one publisher registered for your account (also mandate refusals by reason, invalid confirmations, ended sessions by reason); the issuer id is percent-encoded in the path, and a publisher that is not registered is an `:api` error 404 `identity.agent_history.issuer_not_found`.
+
+**Agent endpoint domains and the publisher directory.** If your MCP or API server answers on a host that is not one of the origins of your identity publishable keys, register it as an agent endpoint domain; the agent signature's `@authority` may then be that host. Passkey origins are not affected.
+
+```elixir
+{:ok, _} = Agents.add_endpoint_domain(client, domain: "mcp.shop.example")
+{:ok, %{"items" => _domains, "maxItems" => 50}} = Agents.list_endpoint_domains(client)
+{:ok, _} = Agents.remove_endpoint_domain(client, domain_id)
+
+# Known agent publishers curated by Lunixi: enable one instead of registering it by hand.
+{:ok, %{"items" => _entries}} = Agents.list_publisher_directory(client)
+{:ok, _} = Agents.enable_publisher_directory_entry(client, "example-agent")
+{:ok, _} = Agents.disable_publisher_directory_entry(client, "example-agent")
+```
+
+A domain is a host with an optional port (`api.shop.example:8443`): no scheme, path, wildcard, user info, whitespace or IP address, at least two labels; one the server would refuse is `IDENTITY_VALUE` with `fields: ["domain"]` before sending (`Lunixi.Identity.Values.agent_endpoint_domain_rejections/0` lists the server's reasons). Adding a registered domain again answers `"added" => false`; at most 50 per account (one more is 409 `identity.agent_endpoint_domain.limit_reached`). Enabling a directory entry is idempotent (`"changed" => false`); a suspended entry is 409 `identity.agent_publisher_directory.entry_suspended`, a publisher you registered by hand 409 `identity.agent_publisher_directory.issuer_conflict`, an unknown entry 404. When Lunixi suspends an entry, the publisher becomes inactive for every account that enabled it (no verification, mandate debits stop with `issuer_inactive`).
 
 ```elixir
 sellers = [

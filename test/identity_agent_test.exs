@@ -101,7 +101,7 @@ defmodule Lunixi.IdentityAgentTest do
     assert Values.route("verifyAgent").path == "/api/v1/identity/agents/verify"
     assert Values.route("verifyAgent").idempotency_key == "none"
     assert Values.route("createAgentMandate").path == "/api/v1/identity/agent-mandates"
-    assert Values.route("listAgentMandates").query == ~w(limit cursor status)
+    assert Values.route("listAgentMandates").query == ~w(limit cursor status parentMandateId)
     assert Values.agent_surfaces() == ~w(api mcp)
     assert length(Values.agent_product_contexts()) == 7
 
@@ -266,7 +266,7 @@ defmodule Lunixi.IdentityAgentTest do
     assert {:ok, created} =
              AgentMandates.create(client, %{
                subject: %{type: "account", id: "customer-test-42"},
-               agent: %{issuerId: "agent.example", actorId: "assistant-01"},
+               agent: %{issuerId: "agent.example"},
                limits: %{
                  perTransactionMax: "50000",
                  totalMax: "200000",
@@ -293,6 +293,30 @@ defmodule Lunixi.IdentityAgentTest do
            }
 
     assert sent_body["validUntil"] == "2027-01-08T00:00:00Z"
+    assert sent_body["agent"] == %{"issuerId" => "agent.example"}
+    # A mandate created before the change still shows its actor.
+    assert created["agent"]["actorId"] == "assistant-01"
+  end
+
+  test "create and its confirmation challenge refuse agent.actorId, naming the field" do
+    client = start_client(fn _ -> {200, envelope(%{})} end)
+
+    request =
+      Map.put(@valid_mandate, :agent, %{issuerId: "agent.example", actorId: "assistant-01"})
+
+    for call <- [
+          fn -> AgentMandates.create(client, request) end,
+          fn -> AgentMandates.create_confirmation_challenge(client, request) end
+        ] do
+      assert {:error,
+              %Error{
+                kind: :invalid,
+                code: "IDENTITY_AGENT_ACTOR_NOT_SUPPORTED",
+                fields: ["agent.actorId"]
+              }} = call.()
+    end
+
+    refute_received {:request, _}
   end
 
   test "create refuses bad limits and fields before sending" do
@@ -461,11 +485,11 @@ defmodule Lunixi.IdentityAgentTest do
   }
 
   test "action catalog values" do
-    assert Values.agent_action_catalog_version() == 1
-    assert length(Values.agent_action_families()) == 13
-    assert length(Values.agent_actions()) == 70
+    assert Values.agent_action_catalog_version() == 2
+    assert length(Values.agent_action_families()) == 14
+    assert length(Values.agent_actions()) == 76
     assert hd(Values.agent_actions()) == "account.balance_read"
-    assert List.last(Values.agent_actions()) == "support.document_request"
+    assert List.last(Values.agent_actions()) == "auth.session_list"
     assert Values.agent_actions() == Enum.uniq(Values.agent_actions())
 
     for code <- Values.agent_actions() do
@@ -1427,10 +1451,10 @@ defmodule Lunixi.IdentityAgentTest do
     assert Values.agent_content_digest_algorithms() == ~w(sha-256 sha-512)
     assert length(Values.agent_confirmation_reason_codes()) == 17
     assert length(Values.agent_content_digest_reason_codes()) == 7
-    assert length(Values.agent_recommendation_reason_codes()) == 5
-    assert List.last(Values.agent_mandate_reason_codes()) == "confirmation_required"
+    assert length(Values.agent_recommendation_reason_codes()) == 9
+    assert Enum.at(Values.agent_mandate_reason_codes(), 25) == "confirmation_required"
 
-    assert Enum.take(Values.agent_reservation_outcomes(), -3) ==
+    assert Enum.slice(Values.agent_reservation_outcomes(), 7, 3) ==
              ~w(confirmation_required confirmation_invalid confirmed)
 
     assert "confirmation" in Values.agent_reservation_commit_fields()
@@ -1439,7 +1463,7 @@ defmodule Lunixi.IdentityAgentTest do
     assert Keyword.fetch!(Values.agent_error_codes(), :verification_not_found) ==
              "identity.agent_verification.not_found"
 
-    assert length(Values.agent_error_codes()) == 28
+    assert length(Values.agent_error_codes()) == 49
     assert Enum.take(Values.agent_http_signature_fields(), -2) == ~w(contentDigest bodyDigest)
 
     assert Values.agent_confirmation_fields() ==

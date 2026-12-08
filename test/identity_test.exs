@@ -39,7 +39,10 @@ defmodule Lunixi.IdentityTest do
     assert request_sent.method == "POST"
     assert request_sent.path == "/api/v1/identity/live-sessions/analyze-sync"
 
-    assert Jason.decode!(request_sent.body) == %{
+    {nonce, body} = request_sent.body |> Jason.decode!() |> Map.pop("requestNonce")
+    assert nonce =~ ~r/\A[0-9a-f]{32}\z/
+
+    assert body == %{
              "subjectType" => "USER",
              "subjectId" => "u1",
              "device" => %{"fingerprintId" => "fp1"},
@@ -47,7 +50,25 @@ defmodule Lunixi.IdentityTest do
            }
 
     assert {:ok, _} = Identity.analyze(client, %{})
-    assert sent().path == "/api/v1/identity/live-sessions/analyze"
+    queued = sent()
+    assert queued.path == "/api/v1/identity/live-sessions/analyze"
+    queued_nonce = Jason.decode!(queued.body)["requestNonce"]
+    assert queued_nonce =~ ~r/\A[0-9a-f]{32}\z/
+    assert queued_nonce != nonce
+  end
+
+  test "analyze sends the caller's own requestNonce and refuses a bad one" do
+    client = start_client(fn _ -> {200, ~s({"success":true,"data":{"traceId":"tr1"}})} end)
+
+    assert {:ok, _} = Identity.analyze_sync(client, %{requestNonce: "nonce-fixture-1"})
+    assert Jason.decode!(sent().body)["requestNonce"] == "nonce-fixture-1"
+
+    for nonce <- ["", "   ", String.duplicate("n", 201), 42] do
+      assert {:error, %Error{code: "IDENTITY_VALUE", fields: ["requestNonce"]}} =
+               Identity.analyze_sync(client, %{requestNonce: nonce})
+    end
+
+    refute_received {:request, _}
   end
 
   test "analyze bodies are checked before sending" do

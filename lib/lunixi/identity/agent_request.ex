@@ -24,6 +24,19 @@ defmodule Lunixi.Identity.AgentRequest do
   @currency ~r/\A[A-Z]{3}\z/
   # No leading or trailing whitespace, no line breaks (identity reference rule).
   @reference ~r/\A\S(?:[^\n\r\x{2028}\x{2029}]{0,254}\S)?\z/u
+  # An agent signing key id (keyid): 1-128 printable ASCII characters
+  # without spaces.
+  @agent_key_id ~r/\A[\x21-\x7e]{1,128}\z/
+  @max_recipient_display 128
+  @max_recipient_display_digits 6
+  # JavaScript's String.prototype.trim set: WhiteSpace (with U+FEFF) and
+  # LineTerminator.
+  @js_whitespace ~r/\A[\t\n\x{0B}\f\r\p{Zs}\x{2028}\x{2029}\x{FEFF}]+|[\t\n\x{0B}\f\r\p{Zs}\x{2028}\x{2029}\x{FEFF}]+\z/u
+  @display_control ~r/[\x{00}-\x{1F}\x{7F}-\x{9F}\x{2028}\x{2029}]/u
+  @decimal_digit ~r/\p{Nd}/u
+  @directory_id ~r/\A[a-z0-9][a-z0-9._-]{0,63}\z/
+  @domain_label ~r/\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/
+  @ipv4 ~r/\A(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\z/
   @uuid ~r/\A[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/i
   @max_signature_header 8192
   @max_authority 255
@@ -50,6 +63,10 @@ defmodule Lunixi.Identity.AgentRequest do
   @max_body_digest 160
   @base64url ~r/\A[A-Za-z0-9_-]+\z/
   @verification_id ~r/\Aagv_[0-9a-f]{32}\z/
+  # An agent session token: "ags_" and base64url of 32 bytes.
+  @session_token ~r/\Aags_[A-Za-z0-9_-]{43}\z/
+  @session_ttl 60..86_400
+  @session_idle 60..3_600
   # The passkey assertion: field and the most base64url characters it may have.
   @confirmation_limits [
     {"credentialId", 1364},
@@ -121,11 +138,151 @@ defmodule Lunixi.Identity.AgentRequest do
       "argumentsDigest",
       text(body["argumentsDigest"], "argumentsDigest", pattern: @arguments_digest)
     )
+    |> put_given("sessionToken", session_token(body["sessionToken"], false))
+    |> put_given("include", verify_include(body["include"]))
+  end
+
+  # `include` of agents.verify: distinct values of
+  # Values.agent_verify_include_values/0; nil or [] sends nothing.
+  defp verify_include(nil), do: nil
+  defp verify_include([]), do: nil
+
+  defp verify_include(values) when is_list(values) do
+    allowed = Values.agent_verify_include_values()
+
+    if length(values) > length(allowed), do: Routes.fail!("IDENTITY_VALUE", ["include"])
+
+    values
+    |> Enum.with_index()
+    |> Enum.reduce([], fn {value, index}, acc ->
+      path = "include[#{index}]"
+      checked = one_of(value, path, allowed)
+      # Each value at most once, as the Node SDK checks.
+      if checked in acc, do: Routes.fail!("IDENTITY_VALUE", [path])
+      acc ++ [checked]
+    end)
+  end
+
+  defp verify_include(_values), do: Routes.fail!("IDENTITY_VALUE", ["include"])
+
+  @doc false
+  # Body of POST /api/v1/identity/agents/sessions. `surface`, `mandateId`,
+  # `subjectRef` and `idempotencyKey` are required; `ttlSeconds` 60-86400,
+  # `idleTimeoutSeconds` 60-3600, `context` only `toolName`.
+  def open_session_body(request) do
+    body =
+      closed(Routes.fields(request, "IDENTITY_REQUEST"), nil, Values.agent_session_open_fields())
+
+    if not given?(body["mandateId"]), do: Routes.fail!("IDENTITY_REQUIRED", ["mandateId"])
+
+    context =
+      if Map.has_key?(body, "context") do
+        context = closed(body["context"], "context", Values.agent_session_open_context_fields())
+        tool_name = text(context["toolName"], "context.toolName", pattern: @tool_name)
+        if tool_name, do: %{"toolName" => tool_name}
+      end
+
+    %{
+      "agentProof" => agent_proof(body["agentProof"]),
+      "surface" => one_of(body["surface"], "surface", Values.agent_surfaces()),
+      "mandateId" => mandate_id!(body["mandateId"]),
+      "subjectRef" =>
+        text(body["subjectRef"], "subjectRef",
+          pattern: @reference,
+          max: @max_reference,
+          required: true
+        ),
+      "idempotencyKey" => idempotency_key(body["idempotencyKey"])
+    }
+    |> put_given("ttlSeconds", integer(body["ttlSeconds"], "ttlSeconds", @session_ttl))
+    |> put_given(
+      "idleTimeoutSeconds",
+      integer(body["idleTimeoutSeconds"], "idleTimeoutSeconds", @session_idle)
+    )
+    |> put_given("context", context)
   end
 
   @doc false
+  # Body of POST /api/v1/identity/agents/sessions/introspect:
+  # %{sessionToken, agentProof?}. The proof is sent only when given (with it
+  # the answer carries session.binding).
+  def introspect_session_body(request) do
+    body =
+      closed(
+        Routes.fields(request, "IDENTITY_REQUEST"),
+        nil,
+        Values.agent_session_introspect_fields()
+      )
+
+    %{"sessionToken" => session_token(body["sessionToken"], true)}
+    |> put_given(
+      "agentProof",
+      if(Map.has_key?(body, "agentProof"), do: agent_proof(body["agentProof"]))
+    )
+  end
+
+  @doc false
+  # Body of POST /api/v1/identity/agents/sessions/:sessionId/refresh:
+  # %{idempotencyKey, ttlSeconds?}.
+  def refresh_session_body(request) do
+    body =
+      closed(
+        Routes.fields(request, "IDENTITY_REQUEST"),
+        nil,
+        Values.agent_session_refresh_fields()
+      )
+
+    %{"idempotencyKey" => idempotency_key(body["idempotencyKey"])}
+    |> put_given("ttlSeconds", integer(body["ttlSeconds"], "ttlSeconds", @session_ttl))
+  end
+
+  @doc false
+  # Body of POST /api/v1/identity/agents/sessions/:sessionId/end:
+  # %{endReason?}; nil is %{} (logout).
+  def end_session_body(nil), do: %{}
+
+  def end_session_body(request) do
+    body =
+      closed(Routes.fields(request, "IDENTITY_REQUEST"), nil, Values.agent_session_end_fields())
+
+    put_given(
+      %{},
+      "endReason",
+      if(given?(body["endReason"]),
+        do: one_of(body["endReason"], "endReason", Values.agent_session_requested_end_reasons())
+      )
+    )
+  end
+
+  @doc false
+  # Filters of GET /api/v1/identity/agent-mandates/:mandateId/sessions:
+  # limit (1-100), cursor, status (active, ended, expired).
+  def session_list_query(filters) do
+    query = filters(filters, ~w(limit cursor status))
+
+    query
+    |> page_query()
+    |> put_given(
+      "status",
+      if(given?(query["status"]),
+        do: one_of(query["status"], "status", Values.agent_session_statuses(), "IDENTITY_FILTER")
+      )
+    )
+  end
+
+  @doc false
+  # A session id: session.id of an open_session answer (trimmed).
+  def session_id!(value), do: uuid!(value, "sessionId")
+
+  # The error names the field (`sessionToken`), never the token.
+  defp session_token(value, required),
+    do: text(value, "sessionToken", pattern: @session_token, required: required)
+
+  @doc false
   # Body of POST /api/v1/identity/agents/reservations/:reservationId/commit:
-  # %{amount?, argumentsDigest?, idempotencyKey, confirmation?}.
+  # %{amount?, argumentsDigest?, idempotencyKey, confirmation?, currency?,
+  # action?, recipientRef?, agentKeyId?}; the last four are compared with the
+  # hold only when given.
   def commit_body(request) do
     body =
       closed(
@@ -145,6 +302,49 @@ defmodule Lunixi.Identity.AgentRequest do
       "confirmation",
       if(Map.has_key?(body, "confirmation"), do: confirmation(body["confirmation"]))
     )
+    |> put_given("currency", text(body["currency"], "currency", pattern: @currency))
+    |> put_given("action", text(body["action"], "action", pattern: @action_code))
+    |> put_given("recipientRef", reference(body["recipientRef"], "recipientRef"))
+    |> put_given("agentKeyId", text(body["agentKeyId"], "agentKeyId", pattern: @agent_key_id))
+  end
+
+  @doc false
+  # Body of POST
+  # /api/v1/identity/agents/reservations/:reservationId/confirmation-challenge:
+  # nothing, or %{recipientDisplay} checked with the Node SDK's rule (see
+  # recipient_display/1). The value is sent as given; errors never carry it.
+  def reservation_challenge_body(nil), do: %{}
+
+  def reservation_challenge_body(request) do
+    body =
+      closed(
+        Routes.fields(request, "IDENTITY_REQUEST"),
+        nil,
+        Values.agent_reservation_challenge_fields()
+      )
+
+    case body["recipientDisplay"] do
+      nil -> %{}
+      value -> %{"recipientDisplay" => recipient_display(value)}
+    end
+  end
+
+  # As the Node SDK: at most 128 UTF-16 code units as given and at least one
+  # after trimming; the trimmed text has no control or line-separator
+  # characters and at most 6 decimal digits. Sent as given (the server trims).
+  defp recipient_display(value) do
+    if not (is_binary(value) and String.valid?(value)),
+      do: Routes.fail!("IDENTITY_VALUE", ["recipientDisplay"])
+
+    display = Regex.replace(@js_whitespace, value, "")
+    units = value |> :unicode.characters_to_binary(:utf8, :utf16) |> byte_size() |> div(2)
+    digits = @decimal_digit |> Regex.scan(display) |> length()
+
+    if display == "" or units > @max_recipient_display or Regex.match?(@display_control, display) or
+         digits > @max_recipient_display_digits,
+       do: Routes.fail!("IDENTITY_VALUE", ["recipientDisplay"])
+
+    value
   end
 
   @doc false
@@ -197,31 +397,124 @@ defmodule Lunixi.Identity.AgentRequest do
 
     body = if challenge, do: Map.delete(body, "confirmation"), else: body
 
+    body
+    |> mandate_fields()
+    |> put_given(
+      "confirmation",
+      if(Map.has_key?(body, "confirmation"), do: confirmation(body["confirmation"]))
+    )
+  end
+
+  @doc false
+  # Body of POST /api/v1/identity/agent-mandates/:mandateId/delegations: the
+  # mandate fields (checked as a create, the no-money rule included), the
+  # delegating agent's `agentProof` (with `httpSignature`) and `idempotencyKey`; no
+  # `confirmation` (refused as an unknown field).
+  def delegation_body(request) do
+    body =
+      closed(
+        Routes.fields(request, "IDENTITY_REQUEST"),
+        nil,
+        Values.agent_delegation_create_fields()
+      )
+
+    if not given?(body["agentProof"]), do: Routes.fail!("IDENTITY_REQUIRED", ["agentProof"])
+    proof = agent_proof(body["agentProof"])
+
+    if not Map.has_key?(proof, "httpSignature"),
+      do: Routes.fail!("IDENTITY_REQUIRED", ["agentProof.httpSignature"])
+
+    body
+    |> mandate_fields()
+    |> Map.put("agentProof", proof)
+    |> Map.put("idempotencyKey", idempotency_key(body["idempotencyKey"]))
+  end
+
+  # The mandate fields shared by a create and a delegation body. Without
+  # money limits (a no-money mandate) `actions` must list catalog codes only
+  # (Values.agent_actions/0, no custom:), and `confirmationAbove` and
+  # `velocity[].maxAmount` are refused (IDENTITY_VALUE); which catalog
+  # actions carry no amount is the server's decision. The same rule applies
+  # to a delegation.
+  defp mandate_fields(body) do
+    # A mandate is granted to the publisher's agent (issuerId); the server
+    # refuses actorId, so it is refused here instead of being dropped.
     agent = closed(body["agent"], "agent", ~w(issuerId actorId))
 
-    out_agent =
-      put_given(
-        %{
-          "issuerId" =>
-            text(agent["issuerId"], "agent.issuerId", pattern: @agent_id, required: true)
-        },
-        "actorId",
-        text(agent["actorId"], "agent.actorId", pattern: @agent_id)
-      )
+    if Map.has_key?(agent, "actorId"),
+      do: Routes.fail!("IDENTITY_AGENT_ACTOR_NOT_SUPPORTED", ["agent.actorId"])
+
+    out_agent = %{
+      "issuerId" => text(agent["issuerId"], "agent.issuerId", pattern: @agent_id, required: true)
+    }
 
     %{
       "subject" => subject(body["subject"]),
-      "agent" => out_agent,
-      "limits" => limits(body["limits"])
+      "agent" => out_agent
     }
+    |> put_given("limits", limits(body["limits"], only_catalog_actions?(body["actions"])))
     |> put_given("scope", if(Map.has_key?(body, "scope"), do: scope(body["scope"])))
     |> put_given("validFrom", instant(body["validFrom"], "validFrom", false))
     |> Map.put("validUntil", instant(body["validUntil"], "validUntil", true))
     |> mandate_scope_fields(body)
     |> put_given(
-      "confirmation",
-      if(Map.has_key?(body, "confirmation"), do: confirmation(body["confirmation"]))
+      "integrity",
+      if(Map.has_key?(body, "integrity"), do: integrity(body["integrity"]))
     )
+    |> put_given(
+      "delegation",
+      if(Map.has_key?(body, "delegation"), do: delegation(body["delegation"]))
+    )
+    |> no_money_rules()
+  end
+
+  defp only_catalog_actions?([_ | _] = actions),
+    do: Enum.all?(actions, &(is_map(&1) and &1["code"] in Values.agent_actions()))
+
+  defp only_catalog_actions?(_actions), do: false
+
+  # A no-money mandate cannot carry confirmationAbove or velocity[].maxAmount.
+  defp no_money_rules(%{"limits" => %{"perTransactionMax" => _}} = out), do: out
+
+  defp no_money_rules(out) do
+    if Map.has_key?(out, "confirmationAbove"),
+      do: Routes.fail!("IDENTITY_VALUE", ["confirmationAbove"])
+
+    out
+    |> Map.get("velocity", [])
+    |> Enum.with_index()
+    |> Enum.each(fn {rule, index} ->
+      if Map.has_key?(rule, "maxAmount"),
+        do: Routes.fail!("IDENTITY_VALUE", ["velocity[#{index}].maxAmount"])
+    end)
+
+    out
+  end
+
+  # delegation: %{allowed, maxDepth?}; maxDepth 1-3 with allowed: true, none
+  # with allowed: false.
+  defp delegation(value) do
+    delegation = closed(value, "delegation", Values.agent_mandate_delegation_fields())
+
+    allowed =
+      case delegation["allowed"] do
+        nil -> Routes.fail!("IDENTITY_REQUIRED", ["delegation.allowed"])
+        flag -> boolean(flag, "delegation.allowed")
+      end
+
+    depth =
+      integer(
+        delegation["maxDepth"],
+        "delegation.maxDepth",
+        Values.agent_delegation_min_depth()..Values.agent_delegation_max_depth()
+      )
+
+    cond do
+      allowed and is_nil(depth) -> Routes.fail!("IDENTITY_REQUIRED", ["delegation.maxDepth"])
+      allowed -> %{"allowed" => true, "maxDepth" => depth}
+      not is_nil(depth) -> Routes.fail!("IDENTITY_VALUE", ["delegation.maxDepth"])
+      true -> %{"allowed" => false}
+    end
   end
 
   @doc false
@@ -242,13 +535,13 @@ defmodule Lunixi.Identity.AgentRequest do
 
   @doc false
   # Filters of GET /api/v1/identity/agents/verifications: limit (1-100),
-  # cursor, classification, mandateId, action, recommendation, createdFrom,
-  # createdTo (ISO 8601 text or a DateTime).
+  # cursor, classification, mandateId, action, recommendation, sessionId,
+  # createdFrom, createdTo (ISO 8601 text or a DateTime).
   def verification_list_query(filters) do
     query =
       filters(
         filters,
-        ~w(limit cursor classification mandateId action recommendation createdFrom createdTo)
+        ~w(limit cursor classification mandateId action recommendation sessionId createdFrom createdTo)
       )
 
     query
@@ -285,6 +578,12 @@ defmodule Lunixi.Identity.AgentRequest do
             Values.agent_recommendation_decisions(),
             "IDENTITY_FILTER"
           )
+      )
+    )
+    |> put_given(
+      "sessionId",
+      if(given?(query["sessionId"]),
+        do: uuid!(query["sessionId"], "sessionId", "IDENTITY_FILTER")
       )
     )
     |> put_given(
@@ -361,7 +660,7 @@ defmodule Lunixi.Identity.AgentRequest do
   @doc false
   # Filters of GET /api/v1/identity/agent-mandates: limit (1-100), cursor, status.
   def mandate_list_query(filters) do
-    query = filters(filters, ~w(limit cursor status))
+    query = filters(filters, ~w(limit cursor status parentMandateId))
 
     query
     |> page_query()
@@ -371,7 +670,228 @@ defmodule Lunixi.Identity.AgentRequest do
         do: one_of(query["status"], "status", Values.agent_mandate_statuses(), "IDENTITY_FILTER")
       )
     )
+    |> put_given(
+      "parentMandateId",
+      if(given?(query["parentMandateId"]),
+        do: uuid!(query["parentMandateId"], "parentMandateId", "IDENTITY_FILTER")
+      )
+    )
   end
+
+  @doc false
+  # Body of POST /api/v1/identity/agent-mandates/revoke-all: exactly one of
+  # subjectRef and issuerId, reason? (at most 256 characters).
+  def revoke_all_body(request) do
+    body =
+      closed(
+        Routes.fields(request, "IDENTITY_REQUEST"),
+        nil,
+        Values.agent_revoke_all_fields()
+      )
+
+    case {given?(body["subjectRef"]), given?(body["issuerId"])} do
+      {false, false} -> Routes.fail!("IDENTITY_REQUIRED", ["subjectRef", "issuerId"])
+      {true, true} -> Routes.fail!("IDENTITY_VALUE", ["subjectRef", "issuerId"])
+      _ -> :ok
+    end
+
+    %{}
+    |> put_given("subjectRef", reference(body["subjectRef"], "subjectRef"))
+    |> put_given("issuerId", text(body["issuerId"], "issuerId", pattern: @agent_id))
+    |> put_given("reason", text(body["reason"], "reason", max: @max_reason))
+  end
+
+  @doc false
+  # Body of POST /api/v1/identity/agent-mandates/search: subjectRef (required,
+  # checked like revoke_all), status?, issuerId?, limit? (1-100), cursor?. The
+  # error names the field, never the customer id.
+  def mandate_search_body(request) do
+    body =
+      closed(
+        Routes.fields(request, "IDENTITY_REQUEST"),
+        nil,
+        Values.agent_mandate_search_fields()
+      )
+
+    if not given?(body["subjectRef"]), do: Routes.fail!("IDENTITY_REQUIRED", ["subjectRef"])
+
+    limit = body["limit"]
+
+    if not is_nil(limit) and not (is_integer(limit) and limit in 1..@max_page),
+      do: Routes.fail!("IDENTITY_VALUE", ["limit"])
+
+    %{"subjectRef" => reference(body["subjectRef"], "subjectRef")}
+    |> put_given(
+      "status",
+      if(given?(body["status"]),
+        do: one_of(body["status"], "status", Values.agent_mandate_statuses())
+      )
+    )
+    |> put_given("issuerId", text(body["issuerId"], "issuerId", pattern: @agent_id))
+    |> put_given("limit", limit)
+    |> put_given("cursor", text(body["cursor"], "cursor", max: @max_cursor))
+  end
+
+  @doc false
+  # Body of PUT /api/v1/identity/agents/policy/emergency-stop: %{suspended,
+  # reason?}; a reason (not blank, at most 256 characters) is required to
+  # turn the stop on.
+  def emergency_stop_body(request) do
+    body =
+      closed(
+        Routes.fields(request, "IDENTITY_REQUEST"),
+        nil,
+        Values.agent_emergency_stop_fields()
+      )
+
+    suspended =
+      case body["suspended"] do
+        nil -> Routes.fail!("IDENTITY_REQUIRED", ["suspended"])
+        flag -> boolean(flag, "suspended")
+      end
+
+    reason = text(body["reason"], "reason", max: @max_reason)
+
+    # A blank reason is dropped when turning the stop off (the server
+    # normalises it) and refused when turning it on.
+    reason =
+      if is_nil(reason) or Regex.replace(@js_whitespace, reason, "") == "", do: nil, else: reason
+
+    if suspended and is_nil(reason), do: Routes.fail!("IDENTITY_REQUIRED", ["reason"])
+
+    put_given(%{"suspended" => suspended}, "reason", reason)
+  end
+
+  @doc false
+  # An agent publisher (issuer) id; sent percent-encoded in the path.
+  def issuer_id!(value),
+    do:
+      text(if(is_binary(value), do: String.trim(value), else: value), "issuerId",
+        pattern: @agent_id,
+        required: true
+      )
+
+  @doc false
+  # Query of GET /api/v1/identity/agents/issuers/:issuerId/history: keyId?.
+  def issuer_history_query(options) do
+    query = filters(options, ~w(keyId))
+    put_given(%{}, "keyId", text(query["keyId"], "keyId", pattern: @agent_id))
+  end
+
+  @doc false
+  # A publisher directory entry id (trimmed).
+  def directory_id!(value) do
+    trimmed = if is_binary(value), do: String.trim(value)
+
+    if is_binary(trimmed) and Regex.match?(@directory_id, trimmed),
+      do: trimmed,
+      else: Routes.fail!("IDENTITY_VALUE", ["directoryId"])
+  end
+
+  @doc false
+  # An agent endpoint domain record id (a UUID).
+  def domain_id!(value), do: uuid!(value, "domainId")
+
+  @doc false
+  # Body of POST /api/v1/identity/agents/endpoint-domains: %{domain}, sent as
+  # given once it passes the server's rules (endpoint_domain_rejection/1).
+  def endpoint_domain_body(request) do
+    body =
+      closed(
+        Routes.fields(request, "IDENTITY_REQUEST"),
+        nil,
+        Values.agent_endpoint_domain_fields()
+      )
+
+    domain = body["domain"]
+
+    cond do
+      not given?(domain) -> Routes.fail!("IDENTITY_REQUIRED", ["domain"])
+      not is_binary(domain) -> Routes.fail!("IDENTITY_VALUE", ["domain"])
+      true -> checked_endpoint_domain(domain)
+    end
+  end
+
+  defp checked_endpoint_domain(domain) do
+    case endpoint_domain_rejection(domain) do
+      nil -> %{"domain" => domain}
+      reason -> Routes.fail!("IDENTITY_VALUE", ["domain"], reason)
+    end
+  end
+
+  @doc false
+  # The server's parseAgentEndpointDomain: the rejection reason
+  # (Values.agent_endpoint_domain_rejections/0) or nil for a valid domain. A
+  # host with an optional port, lower-cased; no scheme, path, wildcard, user
+  # info, whitespace or IP address; at least two labels of 1-63 [a-z0-9-] (no
+  # leading or trailing hyphen), at most 253 characters, the last label not
+  # all digits.
+  def endpoint_domain_rejection(raw) when is_binary(raw) do
+    trimmed = Regex.replace(@js_whitespace, raw, "")
+    value = String.downcase(trimmed)
+
+    cond do
+      trimmed == "" -> "required"
+      utf16_length(raw) > @max_audience -> "too_long"
+      String.contains?(value, "://") -> "scheme_not_allowed"
+      Regex.match?(~r/[\s\x{FEFF}\x{2028}\x{2029}\p{Zs}]/u, value) -> "whitespace_not_allowed"
+      String.contains?(value, "*") -> "wildcard_not_allowed"
+      String.contains?(value, "@") -> "userinfo_not_allowed"
+      String.contains?(value, ["/", "?", "#"]) -> "path_not_allowed"
+      String.starts_with?(value, "[") -> "ip_literal_not_allowed"
+      true -> host_rejection(value)
+    end
+  end
+
+  def endpoint_domain_rejection(_raw), do: "required"
+
+  defp host_rejection(value) do
+    case :binary.matches(value, ":") do
+      [] -> name_rejection(value)
+      _ -> port_rejection(value)
+    end
+  end
+
+  defp port_rejection(value) do
+    [port | rest] = value |> String.split(":") |> Enum.reverse()
+    host = rest |> Enum.reverse() |> Enum.join(":")
+
+    cond do
+      not Regex.match?(~r/\A[1-9][0-9]{0,4}\z/, port) or String.to_integer(port) > 65_535 ->
+        "invalid_port"
+
+      String.contains?(host, ":") ->
+        "ip_literal_not_allowed"
+
+      true ->
+        name_rejection(host)
+    end
+  end
+
+  defp name_rejection(value) do
+    value =
+      if String.ends_with?(value, "."),
+        do: binary_part(value, 0, byte_size(value) - 1),
+        else: value
+
+    labels = String.split(value, ".")
+
+    cond do
+      Regex.match?(@ipv4, value) ->
+        "ip_literal_not_allowed"
+
+      value == "" or byte_size(value) > 253 or length(labels) < 2 or
+        Regex.match?(~r/\A[0-9]+\z/, List.last(labels)) or
+          not Enum.all?(labels, &Regex.match?(@domain_label, &1)) ->
+        "invalid_hostname"
+
+      true ->
+        nil
+    end
+  end
+
+  defp utf16_length(value),
+    do: value |> :unicode.characters_to_binary(:utf8, :utf16) |> byte_size() |> div(2)
 
   @doc false
   # Body of POST /api/v1/identity/agent-mandates/:mandateId/revoke: %{reason?}.
@@ -668,10 +1188,21 @@ defmodule Lunixi.Identity.AgentRequest do
     )
   end
 
+  # integrity: %{requireBodyBound}, the flag required and boolean.
+  defp integrity(value) do
+    integrity = closed(value, "integrity", Values.agent_mandate_integrity_fields())
+
+    case integrity["requireBodyBound"] do
+      nil -> Routes.fail!("IDENTITY_REQUIRED", ["integrity.requireBodyBound"])
+      flag -> %{"requireBodyBound" => boolean(flag, "integrity.requireBodyBound")}
+    end
+  end
+
   defp actions(value) do
     entries =
       bounded_list(value, "actions", @max_actions, fn entry, path ->
-        action = closed(entry, path, ~w(code attributes limits requiresConfirmation))
+        action =
+          closed(entry, path, ~w(code attributes limits requiresConfirmation requireBodyBound))
 
         %{"code" => text(action["code"], path <> ".code", pattern: @action_code, required: true)}
         |> put_given(
@@ -689,6 +1220,10 @@ defmodule Lunixi.Identity.AgentRequest do
         |> put_given(
           "requiresConfirmation",
           boolean(action["requiresConfirmation"], path <> ".requiresConfirmation")
+        )
+        |> put_given(
+          "requireBodyBound",
+          boolean(action["requireBodyBound"], path <> ".requireBodyBound")
         )
       end)
 
@@ -879,18 +1414,37 @@ defmodule Lunixi.Identity.AgentRequest do
     if Lunixi.Money.valid?(value, false), do: value, else: Routes.fail!("MONEY_STRING", [path])
   end
 
-  defp limits(value) do
-    limits = closed(value, "limits", ~w(perTransactionMax totalMax currency maxCount))
-    per_transaction = amount(limits["perTransactionMax"], "limits.perTransactionMax")
-    total = amount(limits["totalMax"], "limits.totalMax")
+  # limits: the three money fields together (none of them only for catalog
+  # actions alone), maxCount when given; nil when nothing is sent.
+  defp limits(nil, true), do: nil
+  defp limits(nil, false), do: Routes.fail!("IDENTITY_REQUIRED", ["limits"])
 
-    if String.to_integer(per_transaction) > String.to_integer(total),
-      do: Routes.fail!("IDENTITY_VALUE", ["limits.perTransactionMax"])
+  defp limits(value, only_catalog) do
+    limits = closed(value, "limits", ~w(perTransactionMax totalMax currency maxCount))
+    money = Enum.any?(~w(perTransactionMax totalMax currency), &given?(limits[&1]))
+
+    if not money and not only_catalog,
+      do: Routes.fail!("IDENTITY_REQUIRED", ["limits.perTransactionMax"])
 
     count = limits["maxCount"]
 
     if not is_nil(count) and not (is_integer(count) and count in 1..@max_count),
       do: Routes.fail!("IDENTITY_VALUE", ["limits.maxCount"])
+
+    out = if money, do: money_limits(limits), else: %{}
+
+    case put_given(out, "maxCount", count) do
+      empty when empty == %{} -> nil
+      limits_out -> limits_out
+    end
+  end
+
+  defp money_limits(limits) do
+    per_transaction = amount(limits["perTransactionMax"], "limits.perTransactionMax")
+    total = amount(limits["totalMax"], "limits.totalMax")
+
+    if String.to_integer(per_transaction) > String.to_integer(total),
+      do: Routes.fail!("IDENTITY_VALUE", ["limits.perTransactionMax"])
 
     %{
       "perTransactionMax" => per_transaction,
@@ -898,7 +1452,6 @@ defmodule Lunixi.Identity.AgentRequest do
       "currency" =>
         text(limits["currency"], "limits.currency", pattern: @currency, required: true)
     }
-    |> put_given("maxCount", count)
   end
 
   defp scope(value) do

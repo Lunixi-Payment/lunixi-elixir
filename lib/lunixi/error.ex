@@ -27,6 +27,12 @@ defmodule Lunixi.Error do
 
   `customer_key` names the portal's customer; `retry_after` is the
   `Retry-After` header in seconds when there was one.
+
+  `reason` is the sub-reason of a local `:invalid` error when the check has
+  one, never a value: for an agent endpoint domain the server's rejection
+  (`Lunixi.Identity.Values.agent_endpoint_domain_rejections/0`, for example
+  `scheme_not_allowed`, `path_not_allowed`) with `fields: ["domain"]`. It is
+  `nil` otherwise.
   """
   defexception [
     :kind,
@@ -36,6 +42,7 @@ defmodule Lunixi.Error do
     :fields,
     :retry_after,
     :customer_key,
+    :reason,
     session_ended: false
   ]
 
@@ -47,9 +54,21 @@ defmodule Lunixi.Error do
           fields: [String.t()] | nil,
           retry_after: non_neg_integer() | nil,
           customer_key: String.t() | nil,
+          reason: String.t() | nil,
           session_ended: boolean()
         }
   @impl true
+  def message(%__MODULE__{
+        kind: kind,
+        code: code,
+        status: status,
+        fields: [_ | _] = fields,
+        reason: reason
+      })
+      when is_binary(reason),
+      do:
+        "lunixi: #{kind} (#{code || "UNKNOWN"}, HTTP #{status || 0}): #{Enum.join(fields, ", ")} (#{reason})"
+
   def message(%__MODULE__{kind: kind, code: code, status: status, fields: [_ | _] = fields}),
     do: "lunixi: #{kind} (#{code || "UNKNOWN"}, HTTP #{status || 0}): #{Enum.join(fields, ", ")}"
 

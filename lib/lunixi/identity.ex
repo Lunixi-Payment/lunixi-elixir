@@ -35,13 +35,22 @@ defmodule Lunixi.Identity do
   @doc """
   Synchronous analysis: optional `subjectType` and `subjectId` (together),
   `productContext`, `integrationMode`, `customer`, `device`, `session`,
-  `source`, `account`, `metadata` (maps), `paymentId`. Returns `traceId`,
-  `analysisStatus`, `riskFlags`, `reasonCodes`, `identitySnapshot` …
+  `source`, `account`, `metadata` (maps), `paymentId`, `requestNonce`.
+  Returns `traceId`, `analysisStatus`, `riskFlags`, `reasonCodes`,
+  `identitySnapshot` …
+
+  Replay protection: the server refuses a synchronous analysis without
+  `requestNonce` (`identity.analysis.nonce_required`). Without one the SDK
+  generates a random nonce for the call (32 hex characters); every attempt of
+  the call sends the same nonce, so a repeat gets the stored result. Give your
+  own (1-200 characters) to repeat a call yourself; a nonce reused with a
+  different body is refused (`identity.analysis.nonce_reuse`). A bad nonce is
+  `IDENTITY_VALUE` with `fields: ["requestNonce"]`.
   """
   @spec analyze_sync(client(), fields()) :: result()
   def analyze_sync(client, request), do: analyze_call(client, "analyzeSync", request)
 
-  @doc "Queues the analysis and returns the `traceId` at once; same body as `analyze_sync/2`."
+  @doc "Queues the analysis and returns the `traceId` at once; same body (`requestNonce` included) as `analyze_sync/2`."
   @spec analyze(client(), fields()) :: result()
   def analyze(client, request), do: analyze_call(client, "analyze", request)
 
@@ -117,8 +126,21 @@ defmodule Lunixi.Identity do
     if is_nil(body["subjectType"]) != is_nil(body["subjectId"]),
       do: Routes.fail!("IDENTITY_REQUIRED")
 
-    body
+    Map.put(body, "requestNonce", request_nonce(body["requestNonce"]))
   end
+
+  # The caller's nonce (checked, never shown in an error) or a new random one.
+  # Runs once per call, before the transport, so a repeated attempt carries the
+  # same nonce and the server answers it idempotently.
+  defp request_nonce(nil), do: 16 |> :crypto.strong_rand_bytes() |> Base.encode16(case: :lower)
+
+  defp request_nonce(nonce) when is_binary(nonce) do
+    if String.trim(nonce) == "" or String.length(nonce) > Values.request_nonce_max_length(),
+      do: Routes.fail!("IDENTITY_VALUE", ["requestNonce"]),
+      else: nonce
+  end
+
+  defp request_nonce(_), do: Routes.fail!("IDENTITY_VALUE", ["requestNonce"])
 
   defp params(trace_id), do: [params: %{"traceId" => trace_id}]
 
