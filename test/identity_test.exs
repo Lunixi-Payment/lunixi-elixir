@@ -60,8 +60,15 @@ defmodule Lunixi.IdentityTest do
   test "analyze sends the caller's own requestNonce and refuses a bad one" do
     client = start_client(fn _ -> {200, ~s({"success":true,"data":{"traceId":"tr1"}})} end)
 
-    assert {:ok, _} = Identity.analyze_sync(client, %{requestNonce: "nonce-fixture-1"})
-    assert Jason.decode!(sent().body)["requestNonce"] == "nonce-fixture-1"
+    assert {:ok, _} =
+             Identity.analyze_sync(client, %{
+               requestNonce: "nonce-fixture-1",
+               telemetry: %{agentSignals: %{schemaVersion: 1}}
+             })
+
+    body = Jason.decode!(sent().body)
+    assert body["requestNonce"] == "nonce-fixture-1"
+    assert body["telemetry"] == %{"agentSignals" => %{"schemaVersion" => 1}}
 
     for nonce <- ["", "   ", String.duplicate("n", 201), 42] do
       assert {:error, %Error{code: "IDENTITY_VALUE", fields: ["requestNonce"]}} =

@@ -19,7 +19,7 @@ defmodule Lunixi.Identity.Values do
     ~w(limits scope validFrom actions tools audience velocity confirmationAbove integrity delegation)
 
   analyze_fields =
-    ~w(subjectType subjectId productContext integrationMode customer device session source account metadata paymentId requestNonce)
+    ~w(subjectType subjectId productContext integrationMode customer device session source account metadata paymentId requestNonce telemetry)
 
   route = fn method, path, extra ->
     Map.merge(%{method: method, path: path, step_up: false, idempotency_key: "none"}, extra)
