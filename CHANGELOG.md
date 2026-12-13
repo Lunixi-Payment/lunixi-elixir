@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.8.1 — 2026-12-13
+
+- First published release of the 2.8 line (2.8.0 was tagged but never uploaded to Hex): the same package as the 2.8.0 notes below. `mix.lock`: mint 1.12.0 and hpax 1.1.1 (the earlier versions are affected by security advisories); the SDK's own dependency ranges are unchanged.
+
 ## 2.8.0 — 2026-12-13
 
 - `identity` analysis (`analyze_sync/2` / `analyze/2`) accepts `telemetry` (an object, forwarded as given). Put the interaction trace the Web SDK returns from `Lunixi.identity.agentSignals.snapshot()` in `telemetry.agentSignals` when your server requests the analysis, so the answer's `agent` block is filled for pages that do not call `analyze()` in the browser. `The analysis field list` gains `telemetry`.

@@ -92,6 +92,8 @@ defmodule Lunixi.TestTLS do
             :binary,
             active: false,
             reuseaddr: true,
+            # 24 concurrent connections in the single-flight test: the default backlog (5) resets some.
+            backlog: 128,
             certfile: String.to_charlist(cert),
             keyfile: String.to_charlist(key)
           ])
