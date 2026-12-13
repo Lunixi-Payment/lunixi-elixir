@@ -3,8 +3,9 @@ defmodule Lunixi.Wallet.Transfers do
   Wallet-to-wallet transfers and transfers to an IBAN
   (`/api/v1/wallet/transfers`).
 
-  Quote first to show the fee and pass its `scheduleVersionId` to
-  `initiate_*` to hold that fee; `initiate_*` returns `operationId`,
+  Quote first to show the fee and send its `feeQuoteToken` back to
+  `initiate_*` to hold that fee (`scheduleVersionId` keeps working; a refusal
+  because the fee changed: `Lunixi.Wallet.Values.fee_requote_required?/2`); `initiate_*` returns `operationId`,
   `integrityHash`, `nonce` and `otpRequired`; `complete_*` with the same
   `integrityHash` and `nonce` (and `otpCode` when required) commits it.
   Initiate and complete require a key.
@@ -15,7 +16,7 @@ defmodule Lunixi.Wallet.Transfers do
   @spec quote_w2w(Wallet.client(), Wallet.fields()) :: Wallet.result()
   def quote_w2w(client, request), do: Wallet.invoke(client, "quoteW2W", body: request)
 
-  @doc "Starts a wallet-to-wallet transfer (the quote fields plus optional `scheduleVersionId`, `otpDestination`, `otpChannel`, `locale`)."
+  @doc "Starts a wallet-to-wallet transfer (the quote fields plus optional `feeQuoteToken`, `scheduleVersionId`, `otpDestination`, `otpChannel`, `locale`)."
   @spec initiate_w2w(Wallet.client(), Wallet.fields(), String.t()) :: Wallet.result()
   def initiate_w2w(client, request, key),
     do: Wallet.invoke(client, "initiateW2W", body: request, idempotency_key: key)

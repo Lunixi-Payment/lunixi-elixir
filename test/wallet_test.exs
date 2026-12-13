@@ -213,4 +213,179 @@ defmodule Lunixi.WalletTest do
     assert request_sent.path == "/api/v1/wallet/topups/card"
     assert Jason.decode!(request_sent.body)["buyer"]["ip"] == "198.51.100.7"
   end
+
+  test "fee quote takes the customer and initiate takes the signed fee quote back" do
+    client =
+      start_client(fn _ ->
+        {200,
+         ~s({"data":{"feeAmount":"250","resultKind":"ALLOWANCE","feeQuoteToken":"signed.quote"}})}
+      end)
+
+    assert {:ok, %{"feeQuoteToken" => token}} =
+             Fees.quote(client, %{
+               "programId" => "p1",
+               "operationType" => "W2IBAN_WITHDRAW",
+               "currency" => "TRY",
+               "amount" => "50000",
+               "endUserId" => "eu1",
+               "rail" => "FAST",
+               "recipientType" => "PERSONAL",
+               "merchantEndUserId" => "biz1"
+             })
+
+    quote_body = Jason.decode!(sent().body)
+    assert quote_body["rail"] == "FAST"
+    assert quote_body["endUserId"] == "eu1"
+
+    iban = %{
+      "endUserId" => "eu1",
+      "sourceWalletAccountId" => "wa1",
+      "beneficiaryName" => "Ada",
+      "iban" => "TR330006100519786457841326",
+      "amount" => "50000",
+      "currency" => "TRY",
+      "feeQuoteToken" => token
+    }
+
+    assert {:ok, _} = Transfers.initiate_w2_iban(client, iban, @key)
+    assert Jason.decode!(sent().body)["feeQuoteToken"] == "signed.quote"
+    assert {:ok, _} = Lunixi.Wallet.Withdrawals.initiate(client, iban, @key)
+    assert Jason.decode!(sent().body)["feeQuoteToken"] == "signed.quote"
+  end
+
+  test "a card spending quote carries the merchant code, spend region and card entry mode" do
+    alias Lunixi.Wallet.Values
+
+    client =
+      start_client(fn _ ->
+        {200, ~s({"data":{"feeAmount":"150","taxTotal":"0","totalCharge":"150"}})}
+      end)
+
+    assert {:ok, _} =
+             Fees.quote(client, %{
+               "programId" => "p1",
+               "operationType" => "CARD_AUTH",
+               "currency" => "TRY",
+               "amount" => "50000",
+               "merchantCode" => "5411",
+               "spendRegion" => "INTERNATIONAL",
+               "cardEntryMode" => "CONTACTLESS"
+             })
+
+    body = Jason.decode!(sent().body)
+    assert body["operationType"] == "CARD_AUTH"
+    assert body["merchantCode"] == "5411"
+    assert body["spendRegion"] == "INTERNATIONAL"
+    assert body["cardEntryMode"] == "CONTACTLESS"
+    assert Values.fee_spend_regions() == ~w(DOMESTIC INTERNATIONAL)
+    assert Values.fee_card_entry_modes() == ~w(CONTACTLESS CHIP ECOMMERCE OTHER)
+  end
+
+  test "a card top-up quote flags an amount the fee would consume" do
+    alias Lunixi.Wallet.Values
+
+    client =
+      start_client(fn _ ->
+        {200,
+         ~s({"data":{"feeAmount":"500","taxTotal":"0","totalCharge":"500","amountTooLow":true}})}
+      end)
+
+    assert {:ok, %{"amountTooLow" => true}} =
+             Fees.quote(client, %{
+               "programId" => "p1",
+               "operationType" => "TOPUP_CARD",
+               "currency" => "TRY",
+               "amount" => "300"
+             })
+
+    assert Values.fee_error_codes().topup_amount_too_low == "WALLET_TOPUP_AMOUNT_TOO_LOW"
+  end
+
+  test "fee values follow the gateway" do
+    alias Lunixi.Wallet.Values
+
+    assert length(Values.fee_operation_types()) == 15
+    assert "CARD_AUTH" in Values.fee_operation_types()
+
+    for value <-
+          ~w(CASHOUT_ATM CASHOUT_QR TOPUP_TRANSFER BULK_PAYOUT_WALLET BULK_PAYOUT_IBAN CRYPTO_SWAP CRYPTO_TRANSFER) do
+      assert value in Values.fee_operation_types()
+    end
+
+    assert "FEE_GOODWILL_CREDIT" in Values.operation_types()
+    assert Values.fee_result_kinds() == ~w(NO_TARIFF TARIFF OWN_FEE DISCOUNT FREE ALLOWANCE)
+    assert Values.fee_reasons() == ~w(NO_FEE TARIFF OWN_FEE DISCOUNT FREE ALLOWANCE)
+    assert length(Values.initiation_channels()) == 14
+    assert Values.fee_error_codes().bulk_insufficient_funds == "WALLET_BULK_INSUFFICIENT_FUNDS"
+  end
+
+  test "a changed fee asks for a new quote, other refusals do not" do
+    alias Lunixi.Wallet.Values
+
+    for message <- [
+          "quote expired: fee changed since quote — re-quote required",
+          "quote expired: fee quote is no longer valid — re-quote required",
+          "quote expired: fee schedule version changed since quote — re-quote required"
+        ] do
+      assert Values.fee_requote_required?("WALLET_VALIDATION", message)
+    end
+
+    assert Values.fee_requote_required?("WALLET_INTEGRITY_INVALID", nil)
+    refute Values.fee_requote_required?("WALLET_VALIDATION", "amount must be positive")
+
+    refute Values.fee_requote_required?(
+             "WALLET_LIMIT_EXCEEDED",
+             "quote expired: re-quote required"
+           )
+
+    refute Values.fee_requote_required?("WALLET_VALIDATION", nil)
+  end
+
+  test "a fee requote and a bulk shortfall are read from the answer without keeping its text" do
+    alias Lunixi.Wallet.Values
+
+    client =
+      start_client(fn _ ->
+        {400,
+         ~s({"code":"WALLET_VALIDATION","message":"quote expired: fee changed since quote — re-quote required"})}
+      end)
+
+    iban = %{
+      "endUserId" => "eu1",
+      "sourceWalletAccountId" => "wa1",
+      "beneficiaryName" => "Ada",
+      "iban" => "TR330006100519786457841326",
+      "amount" => "50000",
+      "currency" => "TRY",
+      "feeQuoteToken" => "signed.quote"
+    }
+
+    assert {:error, %Error{reason: "fee_requote_required"} = error} =
+             Transfers.initiate_w2_iban(client, iban, @key)
+
+    assert Values.fee_requote_required?(error)
+    refute Exception.message(error) =~ "quote expired"
+
+    client =
+      start_client(fn _ ->
+        {422,
+         ~s({"code":"WALLET_BULK_INSUFFICIENT_FUNDS","message":"short","details":{"requiredMinor":"150310","availableMinor":"150000","shortfallMinor":"310","amountMinor":"150000","feeTotalMinor":"300","taxTotalMinor":"10","currency":"TRY","note":"x"}})}
+      end)
+
+    assert {:error, %Error{details: details}} = BulkPayouts.approve(client, "batch-1")
+    assert details["shortfallMinor"] == "310"
+
+    assert Map.keys(details) |> Enum.sort() ==
+             Enum.sort(Values.bulk_insufficient_funds_detail_fields())
+  end
+
+  test "card fee status and fee refund purpose" do
+    alias Lunixi.Wallet.Values
+    assert Values.card_fee_statuses() == ~w(NONE RESERVED CHARGED RETURNED)
+    assert Values.fee_refund_movement("FEE_REFUND:CASHOUT_ATM") == "CASHOUT_ATM"
+
+    for purpose <- [nil, "", "ORDER", "FEE_REFUND:", "FEE_REFUND:x y"] do
+      assert Values.fee_refund_movement(purpose) == nil
+    end
+  end
 end

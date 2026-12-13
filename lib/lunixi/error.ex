@@ -28,6 +28,14 @@ defmodule Lunixi.Error do
   `customer_key` names the portal's customer; `retry_after` is the
   `Retry-After` header in seconds when there was one.
 
+  For an `:api` error `reason` is a fixed SDK value derived from the answer,
+  never its text: `"fee_requote_required"` when a wallet start was refused
+  because the fee changed since the quote (`WALLET_VALIDATION`, see
+  `Lunixi.Wallet.Values.fee_requote_required?/1`). `details` keeps only the
+  amounts of a 422 `WALLET_BULK_INSUFFICIENT_FUNDS`
+  (`Lunixi.Wallet.Values.bulk_insufficient_funds_detail_fields/0`, short
+  identifier or digit values); `nil` otherwise.
+
   `reason` is the sub-reason of a local `:invalid` error when the check has
   one, never a value: for an agent endpoint domain the server's rejection
   (`Lunixi.Identity.Values.agent_endpoint_domain_rejections/0`, for example
@@ -43,6 +51,7 @@ defmodule Lunixi.Error do
     :retry_after,
     :customer_key,
     :reason,
+    :details,
     session_ended: false
   ]
 
@@ -55,6 +64,7 @@ defmodule Lunixi.Error do
           retry_after: non_neg_integer() | nil,
           customer_key: String.t() | nil,
           reason: String.t() | nil,
+          details: %{String.t() => String.t()} | nil,
           session_ended: boolean()
         }
   @impl true

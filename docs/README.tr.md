@@ -250,7 +250,7 @@ transfer = %{
 }
 
 {:ok, fee} = Lunixi.Wallet.Transfers.quote_w2w(MyApp.Lunixi, transfer)
-transfer = Map.put(transfer, :scheduleVersionId, fee["scheduleVersionId"])
+transfer = Map.put(transfer, :feeQuoteToken, fee["feeQuoteToken"])
 {:ok, started} = Lunixi.Wallet.Transfers.initiate_w2w(MyApp.Lunixi, transfer, stored_key)
 
 {:ok, _} =
@@ -285,6 +285,54 @@ Web sitesi taraması host'u kanonik biçimde listelerdeki web siteleriyle karş�
 Sigorta siparişleri, ödeme onayı, poliçe düzenleme, iptal, prim iadesi ve potansiyel müşteriler anahtar ister (8–200 yazdırılabilir ASCII karakter); teklif sepetini `paymentIntentId` veya `context.items` alanından alır, ikisinden birden değil. `consent_from_quote/2` sipariş onayını, `premium_basket_item/2` primi tahsil eden ödemenin prim satırını kurar. Poliçe dosyaları `Lunixi.Response.bytes` içinde PDF baytları olarak döner; mutabakat dışa aktarımı `%Lunixi.Insurance.ReconciliationExport{truncated, next_cursor, aborted}` değeridir.
 
 Webhook veri okuyucuları `Lunixi.Webhook.verify/3` ile doğrulanmış bir olay alır ve yalnız teslim edilen alanları döndürür: `Lunixi.BankConnect.Events.transaction_received/1`, `Lunixi.BankConnect.TransferEvents.data/1` (`bank_transfer.*`; `payment.bank_transfer.*` ödeme olayları değil), `Lunixi.BankConnect.PosEvents.data/1` (`bank_pos.day_closed`), `Lunixi.Insurance.Events.order_data/1` ve `lead_data/1`.
+
+#### Cüzdan ücret kuralları
+
+Ücret kuralları: teklifi müşteriyle alın (`endUserId`; kural bunlara bakıyorsa `rail` / `recipientType` / `merchantEndUserId`) ve ücreti nedeniyle gösterin: `appliedRuleName` (kurala panelde verdiğiniz ad, müşteriye dönük metin), `resultKind` ve kalan ücretsiz hak (`allowance`: `unit`, `period`, `limit`, `remaining`). İşlemi başlatırken teklifteki `feeQuoteToken` değerini geri gönderin: müşteri onaylamadan önce ücret değiştiyse (kural ya da tarife değişti, hak kullanıldı ya da belge 10 dakikadan eski) gateway başlatmayı reddeder (400 `WALLET_VALIDATION` "… re-quote required"; değiştirilmiş belgede `WALLET_INTEGRITY_INVALID`) ve para hareket etmez. Yeniden teklif alın, yeni ücreti gösterin ve müşteriden yeni anahtarla yeniden onay isteyin; sessizce yeniden denemeyin. İşlemler `initiationChannel`, `feeRuleName` ve `feeResultKind` taşır. `Lunixi.Error` gateway mesajını yine taşımaz: SDK mesajı yalnız bu reddi sınıflamak için okur (`reason: "fee_requote_required"`); `Lunixi.Wallet.Values.fee_requote_required?/1` iki kodu da tanır. 422 `WALLET_BULK_INSUFFICIENT_FUNDS` tutarları `details` içindedir.
+
+Kart harcaması teklifi (`operationType` `CARD_AUTH`): gerçek bir kart harcamasında alınacak ücreti görmek için isteğe bağlı `merchantCode` (işyeri kodu, 4 rakam), `spendRegion` (`DOMESTIC`, `INTERNATIONAL`) ve `cardEntryMode` (`CONTACTLESS`, `CHIP`, `ECOMMERCE`, `OTHER`) alanlarını gönderin. Göndermediğiniz alan harcamada bilgi gelmemiş sayılır: o alana bakan ücret kuralı uygulanmaz. Başka bir `operationType` ile gateway bu alanları reddeder (400 `WALLET_VALIDATION`). Değerler: `Lunixi.Wallet.Values.fee_spend_regions/0`, `fee_card_entry_modes/0`.
+
+Kartla yükleme teklifi (`operationType` `TOPUP_CARD`): karttan yükleme tutarı çekilir, ücret ve vergisi cüzdana geçen tutardan düşer. Ücret + vergi tutardan küçük değilse teklif `amountTooLow: true` taşır ve bu tutarla yükleme, kart çekilmeden reddedilir (422 `WALLET_TOPUP_AMOUNT_TOO_LOW`, `Lunixi.Wallet.Values.fee_error_codes().topup_amount_too_low`): müşteriden daha yüksek bir tutar isteyin. Diğer hareketlerde `amountTooLow` her zaman `false` olur; alanı henüz göndermeyen gateway için `false` sayın.
+
+```elixir
+alias Lunixi.Wallet.{Fees, Transfers}
+
+{:ok, quote} =
+  Fees.quote(MyApp.Lunixi, %{
+    programId: program_id,
+    operationType: "W2IBAN_WITHDRAW",
+    currency: "TRY",
+    amount: "50000",
+    endUserId: end_user_id,
+    rail: "FAST"
+  })
+
+# show feeAmount + taxTotal, appliedRuleName, allowance
+case Transfers.initiate_w2_iban(MyApp.Lunixi, Map.put(iban_transfer, :feeQuoteToken, quote["feeQuoteToken"]), init_key) do
+  {:error, error} = refused ->
+    if Lunixi.Wallet.Values.fee_requote_required?(error),
+      # the fee changed: quote again, show the new fee, ask again (new key)
+      do: :requote,
+      else: refused
+
+  other ->
+    other
+end
+
+# what a card spend would cost (card spending only)
+{:ok, card_quote} =
+  Fees.quote(MyApp.Lunixi, %{
+    programId: program_id,
+    operationType: "CARD_AUTH",
+    currency: "TRY",
+    amount: "50000",
+    endUserId: end_user_id,
+    merchantCode: "5411",
+    spendRegion: "INTERNATIONAL",
+    cardEntryMode: "CONTACTLESS"
+  })
+```
+
 
 ### Abonelik, KYC, kimlik ve pazaryeri
 

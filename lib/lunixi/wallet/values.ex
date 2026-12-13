@@ -152,7 +152,12 @@ defmodule Lunixi.Wallet.Values do
       path: "/api/v1/wallet/fees/quote",
       idempotency_key: false,
       required: ~w(programId operationType currency amount),
-      optional: ~w(at)
+      # endUserId: fee rules for this customer + a signed feeQuoteToken in the
+      # answer. rail, recipientType, merchantEndUserId: context of the fee rules.
+      # merchantCode (4 digits), spendRegion, cardEntryMode: card spending
+      # (operationType CARD_AUTH) only; the gateway refuses them otherwise.
+      optional:
+        ~w(at endUserId rail recipientType merchantEndUserId merchantCode spendRegion cardEntryMode)
     },
     "quoteW2W" => %{
       method: "POST",
@@ -167,7 +172,7 @@ defmodule Lunixi.Wallet.Values do
       idempotency_key: true,
       required: ~w(endUserId sourceWalletAccountId amount currency),
       optional:
-        ~w(destinationWalletNo destinationPhone paymentPurpose scheduleVersionId otpDestination otpChannel locale)
+        ~w(destinationWalletNo destinationPhone paymentPurpose scheduleVersionId feeQuoteToken otpDestination otpChannel locale)
     },
     "completeW2W" => %{
       method: "POST",
@@ -188,7 +193,8 @@ defmodule Lunixi.Wallet.Values do
       path: "/api/v1/wallet/transfers/w2iban",
       idempotency_key: true,
       required: ~w(endUserId sourceWalletAccountId beneficiaryName iban amount currency),
-      optional: ~w(bankCode paymentPurpose scheduleVersionId otpDestination otpChannel locale)
+      optional:
+        ~w(bankCode paymentPurpose scheduleVersionId feeQuoteToken otpDestination otpChannel locale)
     },
     "completeW2Iban" => %{
       method: "POST",
@@ -209,7 +215,8 @@ defmodule Lunixi.Wallet.Values do
       path: "/api/v1/wallet/withdrawals/bank",
       idempotency_key: true,
       required: ~w(endUserId sourceWalletAccountId beneficiaryName iban amount currency),
-      optional: ~w(bankCode paymentPurpose scheduleVersionId otpDestination otpChannel locale)
+      optional:
+        ~w(bankCode paymentPurpose scheduleVersionId feeQuoteToken otpDestination otpChannel locale)
     },
     "completeBankWithdrawal" => %{
       method: "POST",
@@ -505,6 +512,152 @@ defmodule Lunixi.Wallet.Values do
   @doc "`ACTIVE`, `ARCHIVED`."
   @spec corporate_account_statuses() :: [String.t()]
   def corporate_account_statuses, do: ~w(ACTIVE ARCHIVED)
+
+  # ── Fee rules ───────────────────────────────────────────────────────────
+
+  @doc "Movements a fee can be defined for (`operationType` of `Lunixi.Wallet.Fees.quote/2`). Card spending (`CARD_AUTH`) is charged on the authorisation."
+  @spec fee_operation_types() :: [String.t()]
+  def fee_operation_types,
+    do:
+      ~w(W2W_TRANSFER W2IBAN_WITHDRAW WITHDRAW_BANK TOPUP_CARD TOPUP_AGENT PAYMENT_BUY BILL_PAY CASHOUT_ATM CASHOUT_QR TOPUP_TRANSFER BULK_PAYOUT_WALLET BULK_PAYOUT_IBAN CRYPTO_SWAP CRYPTO_TRANSFER CARD_AUTH)
+
+  @doc "`operationType` of an operation."
+  @spec operation_types() :: [String.t()]
+  def operation_types,
+    do:
+      ~w(W2W_TRANSFER W2IBAN_WITHDRAW WITHDRAW_BANK TOPUP_CARD TOPUP_TRANSFER TOPUP_AGENT TOPUP_REFUND PAYMENT_BUY REFUND_CREDIT CASHOUT_ATM CASHOUT_QR BILL_PAY CRYPTO_SWAP CARD_AUTH FEE_GOODWILL_CREDIT)
+
+  @doc "`resultKind` of a fee quote and `feeResultKind` of an operation."
+  @spec fee_result_kinds() :: [String.t()]
+  def fee_result_kinds, do: ~w(NO_TARIFF TARIFF OWN_FEE DISCOUNT FREE ALLOWANCE)
+
+  @doc "`feeReason` the customer portal returns (no internal rule key)."
+  @spec fee_reasons() :: [String.t()]
+  def fee_reasons, do: ~w(NO_FEE TARIFF OWN_FEE DISCOUNT FREE ALLOWANCE)
+
+  @doc "`rail` of a fee quote (IBAN transfer / bank withdrawal)."
+  @spec fee_rails() :: [String.t()]
+  def fee_rails, do: ~w(FAST EFT HAVALE)
+
+  @doc "`recipientType` of a fee quote (wallet-to-wallet transfer)."
+  @spec fee_recipient_types() :: [String.t()]
+  def fee_recipient_types, do: ~w(PERSONAL BUSINESS)
+
+  @doc "`spendRegion` of a card spending (`CARD_AUTH`) fee quote."
+  @spec fee_spend_regions() :: [String.t()]
+  def fee_spend_regions, do: ~w(DOMESTIC INTERNATIONAL)
+
+  @doc "`cardEntryMode` of a card spending (`CARD_AUTH`) fee quote: how the card was used."
+  @spec fee_card_entry_modes() :: [String.t()]
+  def fee_card_entry_modes, do: ~w(CONTACTLESS CHIP ECOMMERCE OTHER)
+
+  @doc "`clamp` of a fee quote: raised to the minimum or cut to the maximum."
+  @spec fee_clamps() :: [String.t()]
+  def fee_clamps, do: ~w(MIN MAX)
+
+  @doc "Unit of a free allowance: movements or a minor-unit amount."
+  @spec fee_allowance_units() :: [String.t()]
+  def fee_allowance_units, do: ~w(COUNT AMOUNT)
+
+  @doc "Period of a free allowance."
+  @spec fee_allowance_periods() :: [String.t()]
+  def fee_allowance_periods, do: ~w(DAY WEEK MONTH YEAR LIFETIME)
+
+  @doc "`initiationChannel` of an operation: where it was started (set by the gateway)."
+  @spec initiation_channels() :: [String.t()]
+  def initiation_channels,
+    do:
+      ~w(APP API PANEL QR_MERCHANT QR_P2P TERMINAL CPM INVOICE AGENT ATM CARD_NETWORK BANK_INBOUND BULK SYSTEM)
+
+  @doc """
+  `feeStatus` of a card spend (portal card movements): `NONE` no fee;
+  `RESERVED` the authorisation is open, the reserved fee is shown; `CHARGED`
+  the spend cleared, the fee taken is shown; `RETURNED` declined, reversed or
+  expired — the reserved fee is shown and `totalCharge` is `"0"`.
+  """
+  @spec card_fee_statuses() :: [String.t()]
+  def card_fee_statuses, do: ~w(NONE RESERVED CHARGED RETURNED)
+
+  @doc """
+  `details` of 422 `WALLET_BULK_INSUFFICIENT_FUNDS` (`Lunixi.Error.details`):
+  minor-unit amounts in the batch currency; `requiredMinor` = amounts + fees +
+  taxes, `shortfallMinor` = what is missing.
+  """
+  @spec bulk_insufficient_funds_detail_fields() :: [String.t()]
+  def bulk_insufficient_funds_detail_fields,
+    do:
+      ~w(requiredMinor availableMinor shortfallMinor amountMinor feeTotalMinor taxTotalMinor currency)
+
+  @doc "`paymentPurpose` prefix of a fee refund credit (`FEE_GOODWILL_CREDIT`)."
+  @spec fee_refund_purpose_prefix() :: String.t()
+  def fee_refund_purpose_prefix, do: "FEE_REFUND:"
+
+  @doc """
+  The movement whose fee a fee refund credit returned
+  (`"FEE_REFUND:CASHOUT_ATM"` → `"CASHOUT_ATM"`); `nil` for any other purpose.
+  The credit's `destinationRef` is the record the fee was taken on.
+  """
+  @spec fee_refund_movement(String.t() | nil) :: String.t() | nil
+  def fee_refund_movement("FEE_REFUND:" <> movement) do
+    if Regex.match?(~r/\A[A-Z0-9_]{1,48}\z/, movement), do: movement
+  end
+
+  def fee_refund_movement(_purpose), do: nil
+
+  @doc """
+  Fee related error codes: `"WALLET_VALIDATION"` (with a `quote expired: …
+  re-quote required` message the fee changed since the quote),
+  `"WALLET_INTEGRITY_INVALID"` (the `feeQuoteToken` sent back was altered),
+  `"WALLET_BULK_INSUFFICIENT_FUNDS"` (422, a bulk payout's balance does not
+  cover amounts + fees + taxes), `"WALLET_TOPUP_AMOUNT_TOO_LOW"` (422, a card
+  top-up whose fee + tax is not less than the amount: the card is not charged;
+  the fee quote flags it with `amountTooLow`),
+  `"WALLET_FEE_ALLOWANCE_EXHAUSTED"`.
+  """
+  @spec fee_error_codes() :: %{atom() => String.t()}
+  def fee_error_codes,
+    do: %{
+      validation: "WALLET_VALIDATION",
+      quote_invalid: "WALLET_INTEGRITY_INVALID",
+      bulk_insufficient_funds: "WALLET_BULK_INSUFFICIENT_FUNDS",
+      topup_amount_too_low: "WALLET_TOPUP_AMOUNT_TOO_LOW",
+      allowance_exhausted: "WALLET_FEE_ALLOWANCE_EXHAUSTED"
+    }
+
+  @doc """
+  True when an `initiate_*` call was refused because the fee shown to the
+  customer is no longer the fee that would be charged (the fee changed, the
+  `feeQuoteToken` expired after 10 minutes, or it belongs to another request).
+  Quote again, show the new fee and ask the customer to confirm again; do not
+  retry silently.
+
+  `Lunixi.Error` carries no gateway message (by design): use
+  `fee_requote_required?/1` on a returned error.
+  """
+  @spec fee_requote_required?(String.t() | nil, String.t() | nil) :: boolean()
+  def fee_requote_required?("WALLET_INTEGRITY_INVALID", _message), do: true
+
+  def fee_requote_required?("WALLET_VALIDATION", message) when is_binary(message),
+    do: Regex.match?(~r/quote expired:.*re-quote required/iu, message)
+
+  def fee_requote_required?(_code, _message), do: false
+
+  @doc """
+  The same check on a returned error: `"WALLET_INTEGRITY_INVALID"`, or
+  `"WALLET_VALIDATION"` with `reason: "fee_requote_required"` (set by the SDK
+  from the answer; the gateway message itself is not kept).
+  """
+  @spec fee_requote_required?(Lunixi.Error.t()) :: boolean()
+  def fee_requote_required?(%Lunixi.Error{kind: :api, code: "WALLET_INTEGRITY_INVALID"}), do: true
+
+  def fee_requote_required?(%Lunixi.Error{
+        kind: :api,
+        code: "WALLET_VALIDATION",
+        reason: "fee_requote_required"
+      }),
+      do: true
+
+  def fee_requote_required?(_error), do: false
 
   # ── Customer session ────────────────────────────────────────────────────
 

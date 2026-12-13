@@ -284,11 +284,34 @@ defmodule Lunixi.Client do
        status: response.status,
        code: code,
        request_id: response.request_id,
-       fields: field_paths(code, response.envelope)
+       fields: field_paths(code, response.envelope),
+       reason: api_reason(code, response.envelope),
+       details: api_details(code, response.envelope)
      }}
   end
 
   defp as_result(error), do: error
+
+  # The message is read only to classify this one refusal; it is not kept.
+  defp api_reason("WALLET_VALIDATION", %{"message" => message}) when is_binary(message) do
+    if Regex.match?(~r/quote expired:.*re-quote required/iu, message),
+      do: "fee_requote_required"
+  end
+
+  defp api_reason(_, _), do: nil
+
+  defp api_details("WALLET_BULK_INSUFFICIENT_FUNDS", %{"details" => %{} = details}) do
+    kept =
+      for key <- Lunixi.Wallet.Values.bulk_insufficient_funds_detail_fields(),
+          value = Map.get(details, key),
+          is_binary(value) and Regex.match?(~r/\A[A-Za-z0-9_.:-]{1,64}\z/, value),
+          into: %{},
+          do: {key, value}
+
+    if kept == %{}, do: nil, else: kept
+  end
+
+  defp api_details(_, _), do: nil
 
   # `details.fields` of an order / subscription customer field error: field
   # paths only, never values.

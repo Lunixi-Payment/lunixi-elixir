@@ -70,7 +70,7 @@ defmodule Lunixi.Wallet.PortalValues do
       path: @base <> "/me/transfers/w2w",
       idempotency_key: true,
       required: ~w(sourceWalletAccountId amount currency),
-      optional: @transfer_optional ++ ~w(scheduleVersionId locale)
+      optional: @transfer_optional ++ ~w(scheduleVersionId feeQuoteToken locale)
     },
     "completeW2W" => %{
       method: "POST",
@@ -251,6 +251,7 @@ defmodule Lunixi.Wallet.PortalValues do
       "currency" => currency,
       "paymentPurpose" => %{max: 64},
       "scheduleVersionId" => %{max: 64},
+      "feeQuoteToken" => %{max: 2048},
       "locale" => locale8
     }
 

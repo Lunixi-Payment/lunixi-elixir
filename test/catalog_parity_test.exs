@@ -244,7 +244,20 @@ defmodule Lunixi.CatalogParityTest do
           {"WalletQrType", Values.qr_types()},
           {"WalletQrImageFormat", Values.qr_image_formats()},
           {"WalletBulkTargetType", Values.bulk_target_types()},
-          {"WalletCorporateAccountStatus", Values.corporate_account_statuses()}
+          {"WalletCorporateAccountStatus", Values.corporate_account_statuses()},
+          {"WalletFeeOperationType", Values.fee_operation_types()},
+          {"WalletOperationType", Values.operation_types()},
+          {"WalletFeeResultKind", Values.fee_result_kinds()},
+          {"WalletFeeReason", Values.fee_reasons()},
+          {"WalletFeeRail", Values.fee_rails()},
+          {"WalletFeeRecipientType", Values.fee_recipient_types()},
+          {"WalletFeeSpendRegion", Values.fee_spend_regions()},
+          {"WalletFeeCardEntryMode", Values.fee_card_entry_modes()},
+          {"WalletFeeClamp", Values.fee_clamps()},
+          {"WalletFeeAllowanceUnit", Values.fee_allowance_units()},
+          {"WalletFeeAllowancePeriod", Values.fee_allowance_periods()},
+          {"WalletInitiationChannel", Values.initiation_channels()},
+          {"WalletCardFeeStatus", Values.card_fee_statuses()}
         ] do
       assert ours == group("wallet", name <> ".ALL"), name
     end
