@@ -304,7 +304,7 @@ defmodule Lunixi.Wallet.Values do
       method: "POST",
       path: "/api/v1/wallet/payments/:operationId/refund",
       idempotency_key: true,
-      optional: ~w(amount currency orderRef reason)
+      optional: ~w(amount currency orderRef reason items)
     },
     "getBusinessCommission" => %{
       method: "GET",

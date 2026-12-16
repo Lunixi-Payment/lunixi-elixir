@@ -42,7 +42,7 @@ defmodule Lunixi.Wallet.Payments do
   def get(client, operation_id),
     do: Wallet.invoke(client, "getPayment", params: %{"operationId" => operation_id})
 
-  @doc "Refunds a completed payment in full; it becomes `REVERSED`. Optional checks `amount` (must equal the paid amount), `currency`, `orderRef`, and `reason`. The key is required and is the refund's identity: retry a timeout or 5xx with the same key."
+  @doc "Refunds a completed payment in full or in part. Without `amount` and `items` the remaining amount is refunded; `items` (`lineNo`, `amount?`, `quantity?`) names the returned basket lines. The payment becomes `REVERSED` with the last refund; `currency` and `orderRef` are optional checks. The key is required and is the refund's identity: retry a timeout or 5xx with the same key; a new key is a new refund."
   @spec refund(Wallet.client(), String.t(), Wallet.fields(), String.t()) :: Wallet.result()
   def refund(client, operation_id, request, key),
     do:
