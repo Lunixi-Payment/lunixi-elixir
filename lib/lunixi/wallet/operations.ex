@@ -2,7 +2,7 @@ defmodule Lunixi.Wallet.Operations do
   @moduledoc "Wallet operations and receipts (`/api/v1/wallet/operations`)."
   alias Lunixi.Wallet
 
-  @doc "Operations. Filters: `endUserId`, `walletAccountId`, `status`, `operationType`, `destinationWalletAccountId`, `limit`, `cursor`."
+  @doc "Operations. Filters: `endUserId`, `walletAccountId`, `status`, `operationType`, `destinationWalletAccountId`, `participantWalletAccountId` (source OR destination account, one cursor), `limit`, `cursor`."
   @spec list(Wallet.client(), Wallet.fields()) :: Wallet.page()
   def list(client, filters \\ %{}), do: Wallet.page(client, "listOperations", query: filters)
 

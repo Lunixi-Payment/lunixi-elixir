@@ -235,7 +235,7 @@ defmodule Lunixi.Wallet.Values do
       path: "/api/v1/wallet/operations",
       idempotency_key: false,
       query:
-        ~w(endUserId walletAccountId status operationType destinationWalletAccountId limit cursor)
+        ~w(endUserId walletAccountId status operationType destinationWalletAccountId participantWalletAccountId limit cursor)
     },
     "getOperation" => %{
       method: "GET",
