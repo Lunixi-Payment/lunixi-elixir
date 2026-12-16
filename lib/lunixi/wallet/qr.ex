@@ -6,8 +6,9 @@ defmodule Lunixi.Wallet.Qr do
   @doc """
   Creates a QR code: `qrType`, `currency` and optional `targetEndUserId`,
   `targetExternalCustomerId`, `programId`, `amount`, `expiresInSeconds`,
-  `metadata`. Static codes carry no amount; dynamic ones require it. The key
-  is required.
+  `metadata`, `basketItems`, `orderDescription`. Static codes carry no amount;
+  dynamic ones require it. A `MERCHANT_DYNAMIC` code requires `basketItems`;
+  the other types refuse a basket. The key is required.
   """
   @spec create(Wallet.client(), Wallet.fields(), String.t()) :: Wallet.result()
   def create(client, request, key),

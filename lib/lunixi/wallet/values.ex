@@ -277,8 +277,9 @@ defmodule Lunixi.Wallet.Values do
       method: "POST",
       path: "/api/v1/wallet/payments/buy",
       idempotency_key: true,
-      required: ~w(amount currency paymentPurpose),
-      optional: ~w(buyerWalletNo buyerPhone orderRef cashierRef otpDestination otpChannel locale)
+      required: ~w(amount currency paymentPurpose basketItems),
+      optional:
+        ~w(buyerWalletNo buyerPhone orderRef cashierRef otpDestination otpChannel locale orderDescription)
     },
     "approvePayment" => %{
       method: "POST",
@@ -291,8 +292,8 @@ defmodule Lunixi.Wallet.Values do
       method: "POST",
       path: "/api/v1/wallet/collect",
       idempotency_key: true,
-      required: ~w(code amount currency),
-      optional: ~w(orderRef paymentPurpose locale)
+      required: ~w(code amount currency basketItems),
+      optional: ~w(orderRef paymentPurpose locale orderDescription)
     },
     "getPayment" => %{
       method: "GET",
@@ -309,8 +310,9 @@ defmodule Lunixi.Wallet.Values do
       path: "/api/v1/wallet/qr",
       idempotency_key: true,
       required: ~w(qrType currency),
+      # basketItems / orderDescription: MERCHANT_DYNAMIC only, where basketItems is required.
       optional:
-        ~w(targetEndUserId targetExternalCustomerId programId amount expiresInSeconds metadata)
+        ~w(targetEndUserId targetExternalCustomerId programId amount expiresInSeconds metadata basketItems orderDescription)
     },
     "listQr" => %{
       method: "GET",
@@ -577,6 +579,63 @@ defmodule Lunixi.Wallet.Values do
   """
   @spec card_fee_statuses() :: [String.t()]
   def card_fee_statuses, do: ~w(NONE RESERVED CHARGED RETURNED)
+
+  @doc "`unit` of a basket item (how `quantity` is counted); the gateway default is `PIECE`."
+  @spec basket_units() :: [String.t()]
+  def basket_units, do: ~w(PIECE KG G L ML M HOUR DAY MONTH SERVICE)
+
+  @doc """
+  400 basket errors of the wallet payment, collect and QR routes (nothing is
+  booked): `WALLET_BASKET_REQUIRED` (`basketItems` is missing),
+  `WALLET_BASKET_INVALID` (an item or `orderDescription` is not valid, or a
+  basket was sent where none is taken), `WALLET_BASKET_TOTAL_MISMATCH` (the
+  item prices do not add up to `amount`), `WALLET_BASKET_TOO_LARGE` (more than
+  200 items, or larger than 128 KB).
+  """
+  @spec basket_error_codes() :: [String.t()]
+  def basket_error_codes,
+    do:
+      ~w(WALLET_BASKET_REQUIRED WALLET_BASKET_INVALID WALLET_BASKET_TOTAL_MISMATCH WALLET_BASKET_TOO_LARGE)
+
+  @doc """
+  Required fields of a basket item (the card basket item). `price` is the line
+  total in minor units and the prices add up to `amount`.
+  """
+  @spec basket_item_required() :: [String.t()]
+  def basket_item_required, do: ~w(id name price category1 itemType)
+
+  @doc """
+  Optional fields of a basket item. With `unitPrice`, `price` = `unitPrice` ×
+  `quantity` − `discountAmount`.
+  """
+  @spec basket_item_optional() :: [String.t()]
+  def basket_item_optional,
+    do:
+      ~w(category2 productCategory quantity unit unitPrice discountAmount vatRate vatAmount sku barcode description imageUrl productUrl)
+
+  @doc "Basket item fields that carry a minor-unit amount string (`\"0\"` allowed)."
+  @spec basket_amount_fields() :: [String.t()]
+  def basket_amount_fields, do: ~w(price unitPrice discountAmount vatAmount)
+
+  @doc "Basket fields of a payment / operation detail (`operation`); all `nil` without a basket."
+  @spec basket_detail_fields() :: [String.t()]
+  def basket_detail_fields, do: ~w(basketItems orderDescription basketItemCount basketDigest)
+
+  @doc "The most items a basket takes."
+  @spec basket_max_items() :: pos_integer()
+  def basket_max_items, do: 200
+
+  @doc "The longest `orderDescription`, in characters."
+  @spec order_description_max() :: pos_integer()
+  def order_description_max, do: 140
+
+  @doc "`quantity`: a decimal string with at most 3 fraction digits, greater than 0."
+  @spec basket_quantity_pattern() :: Regex.t()
+  def basket_quantity_pattern, do: ~r/\A(0|[1-9][0-9]{0,6})(\.[0-9]{1,3})?\z/
+
+  @doc "`vatRate`: a percentage string between 0 and 100, at most 2 fraction digits."
+  @spec basket_vat_rate_pattern() :: Regex.t()
+  def basket_vat_rate_pattern, do: ~r/\A(0|[1-9][0-9]?|100)(\.[0-9]{1,2})?\z/
 
   @doc """
   `details` of 422 `WALLET_BULK_INSUFFICIENT_FUNDS` (`Lunixi.Error.details`):

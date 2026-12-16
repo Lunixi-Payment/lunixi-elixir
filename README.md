@@ -310,6 +310,28 @@ transfer = Map.put(transfer, :feeQuoteToken, fee["feeQuoteToken"])
 
 Wallet writes that move money or create records require a stable key (1–128 printable characters). Bank transfers and exchange orders send a new UUID v4 when you pass no key, and retry a network error or 5xx with the same key; pass your own payout id to retry across processes. A transfer whose outcome is unknown stays `SUBMITTED` with `outcomeUnknown: true`: do not send it again with a new key.
 
+#### Wallet basket
+
+`Lunixi.Wallet.Payments.request/3` and `collect/3` require `basketItems`: what the buyer pays for, line by line. `Lunixi.Wallet.Qr.create/3` requires it on a `MERCHANT_DYNAMIC` QR (kept with the QR and copied to the payment) and refuses it on the other QR types. An item carries the card basket item fields (`Lunixi.Wallet.Values.basket_item_required/0`: `id`, `name`, `price`, `category1`, `itemType`) and the optional ones (`basket_item_optional/0`: `category2`, `productCategory`, `quantity`, `unit` (`basket_units/0`), `unitPrice`, `discountAmount`, `vatRate`, `vatAmount`, `sku`, `barcode`, `description`, `imageUrl`, `productUrl`). `price` is the line total in minor units, and the prices add up to `amount`; shipping is an item too. With `unitPrice`, `price` = `unitPrice` × `quantity` − `discountAmount`. At most 200 items. `orderDescription` (at most 140 characters) is the order title the buyer sees.
+
+```elixir
+{:ok, requested} =
+  Lunixi.Wallet.Payments.request(MyApp.Lunixi, %{
+    buyerWalletNo: buyer_wallet_no,
+    amount: "9900",
+    currency: "TRY",
+    paymentPurpose: "ORDER",
+    orderRef: order_ref,
+    orderDescription: "2 items — Coffee, Shipping",
+    basketItems: [
+      %{id: "COFFEE-250", name: "Filter Coffee 250 g", price: "8900", category1: "Food", itemType: "PHYSICAL", quantity: "2", unitPrice: "4450"},
+      %{id: "SHIPPING", name: "Shipping", price: "1000", category1: "Shipping", itemType: "VIRTUAL", unit: "SERVICE"}
+    ]
+  }, "wallet-pay-" <> order_ref)
+```
+
+The gateway answers a basket error with 400 and books nothing (`basket_error_codes/0`: `WALLET_BASKET_REQUIRED`, `WALLET_BASKET_INVALID`, `WALLET_BASKET_TOTAL_MISMATCH`, `WALLET_BASKET_TOO_LARGE`). `Payments.get/2` and `Operations.get/2` return the basket on `operation`: `basketItems` (each with `lineNo`), `orderDescription`, `basketItemCount`, `basketDigest` (all `nil` without a basket); lists carry `orderDescription` and `basketItemCount`. The `wallet.payment.*` webhooks carry the basket; above 32 KB only the summary with `basketTruncated: true`.
+
 #### Wallet fee rules
 
 Fee rules: quote with the customer (`endUserId`, and `rail` / `recipientType` / `merchantEndUserId` when the rule depends on them) and show the fee with its reason: `appliedRuleName` (the name you gave the rule in the panel, customer-facing), `resultKind` and the remaining free allowance (`allowance`: `unit`, `period`, `limit`, `remaining`). Send the quote's `feeQuoteToken` back when starting the operation: if the fee changed before the customer confirmed (a rule or schedule changed, the allowance was used, or the token is older than 10 minutes), the gateway refuses the start (400 `WALLET_VALIDATION` "… re-quote required", or `WALLET_INTEGRITY_INVALID` for an altered token) and no money moves. Quote again, show the new fee and ask the customer to confirm again with a new key; never retry silently. Operations carry `initiationChannel`, `feeRuleName` and `feeResultKind`. `Lunixi.Error` still carries no gateway message: the SDK reads it only to set `reason: "fee_requote_required"` for this refusal, and `Lunixi.Wallet.Values.fee_requote_required?/1` checks both codes. A 422 `WALLET_BULK_INSUFFICIENT_FUNDS` keeps its amounts in `details`.

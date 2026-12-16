@@ -9,9 +9,14 @@ defmodule Lunixi.Wallet.Payments do
 
   @doc """
   Asks the buyer (`buyerWalletNo` or `buyerPhone`) to pay: `amount`,
-  `currency`, `paymentPurpose` and optional `orderRef`, `cashierRef`,
-  `otpDestination`, `otpChannel`, `locale`. Approve with `approve/4`. The key
-  is required.
+  `currency`, `paymentPurpose`, `basketItems` and optional `orderRef`,
+  `cashierRef`, `otpDestination`, `otpChannel`, `locale`, `orderDescription`.
+  Approve with `approve/4`. The key is required.
+
+  `basketItems` is what the buyer pays for, line by line (1-200 items, see
+  `Lunixi.Wallet.Values.basket_item_required/0` and `basket_item_optional/0`);
+  the item prices add up to `amount`. `orderDescription` (at most 140
+  characters) is the order title the buyer sees.
   """
   @spec request(Wallet.client(), Wallet.fields(), String.t()) :: Wallet.result()
   def request(client, request, key),
@@ -27,12 +32,12 @@ defmodule Lunixi.Wallet.Payments do
         idempotency_key: key
       )
 
-  @doc "Collects with the payment code the buyer shows: `code`, `amount`, `currency` and optional `orderRef`, `paymentPurpose`, `locale`. The key is required."
+  @doc "Collects with the payment code the buyer shows: `code`, `amount`, `currency`, `basketItems` and optional `orderRef`, `paymentPurpose`, `locale`, `orderDescription`. The key is required."
   @spec collect(Wallet.client(), Wallet.fields(), String.t()) :: Wallet.result()
   def collect(client, request, key),
     do: Wallet.invoke(client, "collectByCode", body: request, idempotency_key: key)
 
-  @doc "`%{\"operation\", \"history\"}` of a payment."
+  @doc "`%{\"operation\", \"history\"}` of a payment; `operation` carries the basket (`Lunixi.Wallet.Values.basket_detail_fields/0`)."
   @spec get(Wallet.client(), String.t()) :: Wallet.result()
   def get(client, operation_id),
     do: Wallet.invoke(client, "getPayment", params: %{"operationId" => operation_id})
