@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.14.0 — 2026-12-20
+
+- Wallet rewards: 62 new merchant routes in `Lunixi.Wallet.Values.routes/0` (66 → 128) and seven resources: `Lunixi.Wallet.Rewards`, `PromoCredits`, `Referrals`, `Coupons`, `Quests`, `Leaderboards`, `Campaigns`. Event rewards (report an event — the same `eventId` again answers `replayed: true` —, dry-run, attestation, cancel, event/award/grant lists and grant export), promo credit (grant with a required Idempotency-Key, list, reverse), referrals (the end user's code and invites, code check before sign-up, attach, funnel, top referrers, lists), coupons (redeem with a required Idempotency-Key, the end user's coupons, coupon codes, code QR, redemptions), quests, leaderboards and the end user's earn opportunities.
+- Wallet campaigns through the API (permission `wallet:campaign:api`, no money movement): templates, create / copy / version / submit, status, display, engagement settings, business-funded budget (sponsor activation, one-time code confirm / resend / cancel, budget increase / decrease) and the engagement report. Approval stays in the panel.
+- Wallet top-ups by open banking, request-to-pay or shopping loan: `Lunixi.Wallet.Topups.start_method/3`, `start_loan_verification/3`, `get_loan_offers/3`, `start_loan/4` (method and loan start take a required Idempotency-Key).
+- Wallet end users: `createEndUser` accepts `referralCode` (the code the customer signed up with) and `deviceRef` (your device reference for referral abuse checks). A route with a required filter (`programId` of the end-user reward reads, referral code check, top referrers) is refused before sending when it is missing (`WALLET_REQUIRED`).
+- Reward webhooks (`wallet.reward.*`, `wallet.promo.*`, `wallet.referral.*`, `wallet.coupon.redeemed`, `wallet.quest.completed`, `wallet.leaderboard.closed`, `wallet.campaign.*`) are verified with the existing webhook signature helper; no new constants.
+
 ## 2.13.0 — 2026-12-17
 
 - Wallet payments: `payments.refund` now refunds a wallet payment in full or in part. Without `amount` and `items` the remaining amount is refunded; `amount` refunds part of it, at most the unrefunded amount. Each call with a new idempotency key is a new refund; the same key returns the same refund (`replayed: true`).

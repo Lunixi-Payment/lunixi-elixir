@@ -6,7 +6,9 @@ defmodule Lunixi.Wallet do
   The calls are grouped by area, as in the other Lunixi SDKs:
   `Lunixi.Wallet.Programs`, `EndUsers`, `Wallets`, `Deposits`, `Corporate`,
   `Fees`, `Transfers`, `Withdrawals`, `Operations`, `Topups`, `Payments`,
-  `Qr`, `BulkPayouts` and `CustomerSessions`; `Lunixi.Wallet.Portal` calls the
+  `Qr`, `BulkPayouts`, `Rewards`, `PromoCredits`, `Referrals`, `Coupons`,
+  `Quests`, `Leaderboards`, `Campaigns` and `CustomerSessions`;
+  `Lunixi.Wallet.Portal` calls the
   customer's own portal routes with a merchant-vouched customer session
   (`portal/4`). Every call is signed, reads included; the
   merchant, its programs and its end users come from the signing key. The key
@@ -71,13 +73,40 @@ defmodule Lunixi.Wallet do
 
   @doc false
   # One route of the table; the answer's `data`.
-  def invoke(client, name, opts \\ []),
-    do: client |> Routes.call(product(), name, Values.route(name), opts) |> Routes.data()
+  def invoke(client, name, opts \\ []) do
+    route = Values.route(name)
+
+    with :ok <- required_query(name, route, Keyword.get(opts, :query)),
+         do: client |> Routes.call(product(), name, route, opts) |> Routes.data()
+  end
 
   @doc false
   # One list route of the table as a page.
-  def page(client, name, opts \\ []),
-    do: client |> Routes.call(product(), name, Values.route(name), opts) |> Routes.page(:wallet)
+  def page(client, name, opts \\ []) do
+    route = Values.route(name)
+
+    with :ok <- required_query(name, route, Keyword.get(opts, :query)),
+         do: client |> Routes.call(product(), name, route, opts) |> Routes.page(:wallet)
+  end
+
+  # The filters a route is not sent without (`required_query`, e.g. `programId`
+  # of the end-user reward lists): WALLET_REQUIRED naming `route.filter`.
+  defp required_query(name, route, filters) do
+    with {:ok, _} <-
+           Routes.checked(fn ->
+             given = if is_nil(filters), do: %{}, else: Routes.fields(filters, "WALLET_FILTER")
+
+             missing =
+               Enum.filter(
+                 Map.get(route, :required_query, []),
+                 &(Map.get(given, &1) in [nil, ""])
+               )
+
+             if missing != [],
+               do: Routes.fail!("WALLET_REQUIRED", Enum.map(missing, &(name <> "." <> &1)))
+           end),
+         do: :ok
+  end
 
   @doc false
   def stream(fetch, filters), do: Routes.stream(fetch, filters, "WALLET_FILTER")

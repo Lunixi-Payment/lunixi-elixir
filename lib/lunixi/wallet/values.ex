@@ -33,9 +33,11 @@ defmodule Lunixi.Wallet.Values do
       idempotency_key: true,
       required: ~w(programId accountType phone),
       # customerContact: %{"email" => ...} pins the code address of the customer
-      # session (requires externalCustomerId and accountType PERSONAL).
+      # session (requires externalCustomerId and accountType PERSONAL). referralCode:
+      # the code the customer signed up with; deviceRef: your device reference for
+      # referral abuse checks.
       optional:
-        ~w(externalCustomerId kycRef kycLevelCache displayName corporateAccountId defaultCurrency customerContact)
+        ~w(externalCustomerId kycRef kycLevelCache displayName corporateAccountId defaultCurrency customerContact referralCode deviceRef)
     },
     "listEndUsers" => %{
       method: "GET",
@@ -396,6 +398,397 @@ defmodule Lunixi.Wallet.Values do
       method: "POST",
       path: "/api/v1/wallet/bulk-payouts/:batchId/retry-failed",
       idempotency_key: false
+    },
+    # Event rewards (reads and event reports).
+    "listRewardEventTypes" => %{
+      method: "GET",
+      path: "/api/v1/wallet/reward-event-types",
+      idempotency_key: false,
+      query: ~w(programId)
+    },
+    "submitRewardEvent" => %{
+      method: "POST",
+      path: "/api/v1/wallet/reward-events",
+      idempotency_key: false,
+      required: ~w(programId eventTypeCode eventId endUserId occurredAt),
+      optional: ~w(attributes triggeringOperationId deviceRef attestation)
+    },
+    "dryRunRewardEvent" => %{
+      method: "POST",
+      path: "/api/v1/wallet/reward-events/dry-run",
+      idempotency_key: false,
+      required: ~w(programId eventTypeCode eventId endUserId occurredAt),
+      optional: ~w(attributes triggeringOperationId deviceRef attestation)
+    },
+    "attestRewardEvent" => %{
+      method: "POST",
+      path: "/api/v1/wallet/reward-events/:rewardEventId/attestation",
+      idempotency_key: false,
+      required: ~w(attestation)
+    },
+    "listRewardEvents" => %{
+      method: "GET",
+      path: "/api/v1/wallet/reward-events",
+      idempotency_key: false,
+      query: ~w(programId endUserId status eventTypeCode limit)
+    },
+    "getRewardEvent" => %{
+      method: "GET",
+      path: "/api/v1/wallet/reward-events/:rewardEventId",
+      idempotency_key: false
+    },
+    "cancelRewardEvent" => %{
+      method: "POST",
+      path: "/api/v1/wallet/reward-events/:rewardEventId/cancel",
+      idempotency_key: false,
+      optional: ~w(reason)
+    },
+    "listRewardAwards" => %{
+      method: "GET",
+      path: "/api/v1/wallet/reward-awards",
+      idempotency_key: false,
+      query: ~w(campaignId status endUserId beneficiaryRole limit)
+    },
+    "listRewardGrants" => %{
+      method: "GET",
+      path: "/api/v1/wallet/reward-grants",
+      idempotency_key: false,
+      query: ~w(campaignId endUserId status sourceKind limit)
+    },
+    "exportRewardGrants" => %{
+      method: "GET",
+      path: "/api/v1/wallet/reward-grants/export",
+      idempotency_key: false,
+      query: ~w(from to campaignId limit cursor)
+    },
+    "getEarnOpportunities" => %{
+      method: "GET",
+      path: "/api/v1/wallet/end-users/:endUserId/earn-opportunities",
+      idempotency_key: false,
+      query: ~w(programId language),
+      required_query: ~w(programId)
+    },
+    # Promo credit, granted from a campaign budget.
+    "grantPromoCredit" => %{
+      method: "POST",
+      path: "/api/v1/wallet/promo-credits",
+      idempotency_key: true,
+      required: ~w(programId campaignId endUserId amountMinor reasonCode externalRef),
+      optional: ~w(reasonText)
+    },
+    "listPromoCredits" => %{
+      method: "GET",
+      path: "/api/v1/wallet/promo-credits",
+      idempotency_key: false,
+      query: ~w(campaignId endUserId status limit)
+    },
+    "reversePromoCredit" => %{
+      method: "POST",
+      path: "/api/v1/wallet/promo-credits/:promoCreditId/reverse",
+      idempotency_key: false,
+      optional: ~w(reason)
+    },
+    # Referrals (invite and earn).
+    "getOrCreateReferralCode" => %{
+      method: "POST",
+      path: "/api/v1/wallet/end-users/:endUserId/referral-code",
+      idempotency_key: false
+    },
+    "setCustomReferralCode" => %{
+      method: "PUT",
+      path: "/api/v1/wallet/end-users/:endUserId/referral-code",
+      idempotency_key: false,
+      required: ~w(referralCode),
+      optional: ~w(campaignId)
+    },
+    "getEndUserReferral" => %{
+      method: "GET",
+      path: "/api/v1/wallet/end-users/:endUserId/referral",
+      idempotency_key: false,
+      query: ~w(language)
+    },
+    "createReferralInvite" => %{
+      method: "POST",
+      path: "/api/v1/wallet/end-users/:endUserId/referral-invites",
+      idempotency_key: false,
+      required: ~w(phone)
+    },
+    "listReferralInvites" => %{
+      method: "GET",
+      path: "/api/v1/wallet/end-users/:endUserId/referral-invites",
+      idempotency_key: false,
+      query: ~w(limit)
+    },
+    "validateReferralCode" => %{
+      method: "GET",
+      path: "/api/v1/wallet/referral-codes/:code",
+      idempotency_key: false,
+      query: ~w(programId language),
+      required_query: ~w(programId)
+    },
+    "attachReferral" => %{
+      method: "POST",
+      path: "/api/v1/wallet/referrals/attach",
+      idempotency_key: false,
+      required: ~w(refereeEndUserId),
+      optional: ~w(referralCode referrerEndUserId deviceRef)
+    },
+    "getReferralFunnel" => %{
+      method: "GET",
+      path: "/api/v1/wallet/referrals/funnel",
+      idempotency_key: false,
+      query: ~w(programId campaignId from to)
+    },
+    "listTopReferrers" => %{
+      method: "GET",
+      path: "/api/v1/wallet/referrals/top-referrers",
+      idempotency_key: false,
+      query: ~w(programId campaignId from to limit),
+      required_query: ~w(programId)
+    },
+    "listReferrals" => %{
+      method: "GET",
+      path: "/api/v1/wallet/referrals",
+      idempotency_key: false,
+      query:
+        ~w(programId campaignId status reason referrerEndUserId refereeEndUserId from to cursor limit)
+    },
+    "getReferral" => %{
+      method: "GET",
+      path: "/api/v1/wallet/referrals/:referralId",
+      idempotency_key: false
+    },
+    # Coupons.
+    "redeemCoupon" => %{
+      method: "POST",
+      path: "/api/v1/wallet/coupons/redeem",
+      idempotency_key: true,
+      required: ~w(programId endUserId),
+      optional: ~w(couponCode qrPayload channel requestRef)
+    },
+    "listEndUserCoupons" => %{
+      method: "GET",
+      path: "/api/v1/wallet/end-users/:endUserId/coupons",
+      idempotency_key: false,
+      query: ~w(programId language),
+      required_query: ~w(programId)
+    },
+    "createCouponCode" => %{
+      method: "POST",
+      path: "/api/v1/wallet/campaigns/:campaignId/coupon-codes",
+      idempotency_key: false,
+      required: ~w(code),
+      optional: ~w(maxRedemptions validFrom validUntil)
+    },
+    "generateCouponCodes" => %{
+      method: "POST",
+      path: "/api/v1/wallet/campaigns/:campaignId/coupon-codes/generate",
+      idempotency_key: true,
+      required: ~w(count),
+      optional: ~w(length prefix validFrom validUntil)
+    },
+    "listCouponCodes" => %{
+      method: "GET",
+      path: "/api/v1/wallet/campaigns/:campaignId/coupon-codes",
+      idempotency_key: false,
+      query: ~w(status batchId beforeId limit)
+    },
+    "setCouponCodeStatus" => %{
+      method: "POST",
+      path: "/api/v1/wallet/coupon-codes/:couponCodeId/status",
+      idempotency_key: false,
+      required: ~w(status)
+    },
+    "getCouponCodeQr" => %{
+      method: "GET",
+      path: "/api/v1/wallet/coupon-codes/:couponCodeId/qr",
+      idempotency_key: false
+    },
+    "listCouponRedemptions" => %{
+      method: "GET",
+      path: "/api/v1/wallet/coupon-redemptions",
+      idempotency_key: false,
+      query: ~w(campaignId endUserId status limit)
+    },
+    # Quests.
+    "listEndUserQuests" => %{
+      method: "GET",
+      path: "/api/v1/wallet/end-users/:endUserId/quests",
+      idempotency_key: false,
+      query: ~w(programId language),
+      required_query: ~w(programId)
+    },
+    "listQuestProgress" => %{
+      method: "GET",
+      path: "/api/v1/wallet/quest-progress",
+      idempotency_key: false,
+      query: ~w(campaignId endUserId status limit)
+    },
+    # Leaderboards.
+    "getLeaderboard" => %{
+      method: "GET",
+      path: "/api/v1/wallet/leaderboards/:campaignId",
+      idempotency_key: false,
+      query: ~w(periodId endUserId)
+    },
+    "listLeaderboardPeriods" => %{
+      method: "GET",
+      path: "/api/v1/wallet/campaigns/:campaignId/leaderboard-periods",
+      idempotency_key: false,
+      query: ~w(limit)
+    },
+    "listLeaderboardStandings" => %{
+      method: "GET",
+      path: "/api/v1/wallet/leaderboard-periods/:periodId/standings",
+      idempotency_key: false,
+      query: ~w(afterRank limit)
+    },
+    # Campaigns through the API (permission wallet:campaign:api). Approval stays
+    # in the panel (four eyes); a business-funded budget is confirmed with the
+    # business's one-time code.
+    "listCampaignTemplates" => %{
+      method: "GET",
+      path: "/api/v1/wallet/campaign-templates",
+      idempotency_key: false
+    },
+    "createCampaignFromTemplate" => %{
+      method: "POST",
+      path: "/api/v1/wallet/campaign-templates/campaigns",
+      idempotency_key: false,
+      required: ~w(templateKey programId name asset rewardQuantity),
+      optional:
+        ~w(eventTypeCode minAmountMinor rewardType rewardOptions payerType payerAccountRef totalBudgetMinor startsAt endsAt displayMetadata refereeRewardQuantity bonusQuantity tierEveryN)
+    },
+    "listCampaigns" => %{
+      method: "GET",
+      path: "/api/v1/wallet/campaigns",
+      idempotency_key: false,
+      query: ~w(programId kind)
+    },
+    "createCampaign" => %{
+      method: "POST",
+      path: "/api/v1/wallet/campaigns",
+      idempotency_key: false,
+      required: ~w(programId name asset),
+      optional:
+        ~w(payerType payerAccountRef accrualTiming accrualDelayDays startsAt endsAt stackable priority exclusiveGroup perOperationCapMinor minTransactionAmountMinor totalBudgetMinor perUserCapMinor displayMetadata ruleSet calculatorType calculatorParams kind rewardForm rewardTransferable rewardExpiryDays rewardConfig rewardLimits reviewTimeoutHours reviewTimeoutAction budgetAlertPercent paidRewardOnReversal rewardType rewardOptions variants)
+    },
+    "getCampaign" => %{
+      method: "GET",
+      path: "/api/v1/wallet/campaigns/:campaignId",
+      idempotency_key: false
+    },
+    "copyCampaign" => %{
+      method: "POST",
+      path: "/api/v1/wallet/campaigns/:campaignId/copy",
+      idempotency_key: false,
+      optional: ~w(name startsAt endsAt)
+    },
+    "createCampaignVersion" => %{
+      method: "POST",
+      path: "/api/v1/wallet/campaigns/:campaignId/versions",
+      idempotency_key: false,
+      optional: ~w(ruleSet calculatorType calculatorParams rewardConfig)
+    },
+    "updateCampaignVersion" => %{
+      method: "PATCH",
+      path: "/api/v1/wallet/campaign-versions/:versionId",
+      idempotency_key: false,
+      optional: ~w(ruleSet calculatorType calculatorParams rewardConfig)
+    },
+    "submitCampaignVersion" => %{
+      method: "POST",
+      path: "/api/v1/wallet/campaign-versions/:versionId/submit",
+      idempotency_key: false
+    },
+    "setCampaignStatus" => %{
+      method: "POST",
+      path: "/api/v1/wallet/campaigns/:campaignId/status",
+      idempotency_key: false,
+      required: ~w(targetStatus)
+    },
+    "updateCampaignDisplay" => %{
+      method: "PUT",
+      path: "/api/v1/wallet/campaigns/:campaignId/display",
+      idempotency_key: false,
+      required: ~w(displayMetadata)
+    },
+    "updateCampaignEngagementSettings" => %{
+      method: "PUT",
+      path: "/api/v1/wallet/campaigns/:campaignId/engagement-settings",
+      idempotency_key: false,
+      optional: ~w(rewardType rewardOptions variants)
+    },
+    "requestSponsorActivation" => %{
+      method: "POST",
+      path: "/api/v1/wallet/campaign-versions/:versionId/sponsor-activation",
+      idempotency_key: false
+    },
+    "resendSponsorCode" => %{
+      method: "POST",
+      path: "/api/v1/wallet/sponsor-requests/:requestId/resend",
+      idempotency_key: false
+    },
+    "confirmSponsorCode" => %{
+      method: "POST",
+      path: "/api/v1/wallet/sponsor-requests/:requestId/confirm",
+      idempotency_key: false,
+      required: ~w(code)
+    },
+    "cancelSponsorRequest" => %{
+      method: "POST",
+      path: "/api/v1/wallet/sponsor-requests/:requestId/cancel",
+      idempotency_key: false
+    },
+    "getSponsorBudget" => %{
+      method: "GET",
+      path: "/api/v1/wallet/campaigns/:campaignId/sponsor-budget",
+      idempotency_key: false
+    },
+    "increaseSponsorBudget" => %{
+      method: "POST",
+      path: "/api/v1/wallet/campaigns/:campaignId/sponsor-budget/increase",
+      idempotency_key: false,
+      required: ~w(newTotalBudgetMinor)
+    },
+    "decreaseSponsorBudget" => %{
+      method: "POST",
+      path: "/api/v1/wallet/campaigns/:campaignId/sponsor-budget/decrease",
+      idempotency_key: false,
+      required: ~w(newTotalBudgetMinor)
+    },
+    "getCampaignEngagementReport" => %{
+      method: "GET",
+      path: "/api/v1/wallet/campaigns/:campaignId/engagement-report",
+      idempotency_key: false,
+      query: ~w(from to)
+    },
+    # Top-up by open banking / request-to-pay / shopping loan (method); the loan
+    # steps follow the operation the method top-up returned.
+    "startMethodTopup" => %{
+      method: "POST",
+      path: "/api/v1/wallet/topups/method",
+      idempotency_key: true,
+      required: ~w(method creditWalletAccountId amount currency),
+      optional: ~w(returnUrl bankCode iban accountHolderName buyer billingAddress shippingAddress)
+    },
+    "startLoanTopupVerification" => %{
+      method: "POST",
+      path: "/api/v1/wallet/topups/:operationId/loan/verification",
+      idempotency_key: false,
+      required: ~w(identityNumber birthDate phone)
+    },
+    "getLoanTopupOffers" => %{
+      method: "POST",
+      path: "/api/v1/wallet/topups/:operationId/loan/offers",
+      idempotency_key: false,
+      required: ~w(verificationId code)
+    },
+    "startLoanTopupOffer" => %{
+      method: "POST",
+      path: "/api/v1/wallet/topups/:operationId/loan/start",
+      idempotency_key: true,
+      required: ~w(offerId)
     },
     # Merchant-vouched customer session (permission wallet:customer-session:create).
     # No end-user id, identity id, tenant, channel or shop name in the body.

@@ -43,4 +43,59 @@ defmodule Lunixi.Wallet.Topups do
   @spec agent(Wallet.client(), Wallet.fields(), String.t()) :: Wallet.result()
   def agent(client, request, key),
     do: Wallet.invoke(client, "agentTopup", body: request, idempotency_key: key)
+
+  @doc """
+  Starts a top-up by open banking, request-to-pay or shopping loan (method)
+  (`POST /topups/method`). Body: `method`, `creditWalletAccountId`, `amount`,
+  `currency`; optional `returnUrl`, `bankCode`, `iban`, `accountHolderName`,
+  `buyer`, `billingAddress`, `shippingAddress`. The key is required.
+  """
+  @spec start_method(Wallet.client(), Wallet.fields(), String.t()) :: Wallet.result()
+  def start_method(client, request, key),
+    do: Wallet.invoke(client, "startMethodTopup", body: request, idempotency_key: key)
+
+  @doc """
+  Shopping-loan top-up: starts the customer's verification (a code is sent)
+  (`POST /topups/:operationId/loan/verification`). Body: `identityNumber`,
+  `birthDate`, `phone`.
+  """
+  @spec start_loan_verification(Wallet.client(), String.t(), Wallet.fields()) :: Wallet.result()
+  def start_loan_verification(client, operation_id, request),
+    do:
+      Wallet.invoke(
+        client,
+        "startLoanTopupVerification",
+        params: %{"operationId" => operation_id},
+        body: request
+      )
+
+  @doc """
+  Shopping-loan top-up: the loan offers after the code
+  (`POST /topups/:operationId/loan/offers`). Body: `verificationId`, `code`.
+  """
+  @spec get_loan_offers(Wallet.client(), String.t(), Wallet.fields()) :: Wallet.result()
+  def get_loan_offers(client, operation_id, request),
+    do:
+      Wallet.invoke(
+        client,
+        "getLoanTopupOffers",
+        params: %{"operationId" => operation_id},
+        body: request
+      )
+
+  @doc """
+  Shopping-loan top-up: starts the chosen offer
+  (`POST /topups/:operationId/loan/start`). Body: `offerId`. The key is
+  required.
+  """
+  @spec start_loan(Wallet.client(), String.t(), Wallet.fields(), String.t()) :: Wallet.result()
+  def start_loan(client, operation_id, request, key),
+    do:
+      Wallet.invoke(
+        client,
+        "startLoanTopupOffer",
+        params: %{"operationId" => operation_id},
+        body: request,
+        idempotency_key: key
+      )
 end
