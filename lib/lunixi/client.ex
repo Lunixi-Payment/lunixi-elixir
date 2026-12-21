@@ -300,9 +300,18 @@ defmodule Lunixi.Client do
 
   defp api_reason(_, _), do: nil
 
-  defp api_details("WALLET_BULK_INSUFFICIENT_FUNDS", %{"details" => %{} = details}) do
+  defp api_details("WALLET_BULK_INSUFFICIENT_FUNDS", %{"details" => %{} = details}),
+    do: safe_details(details, Lunixi.Wallet.Values.bulk_insufficient_funds_detail_fields())
+
+  # The end user a 409 of end user create / reopen found (a CLOSED one can be reopened).
+  defp api_details("WALLET_ENDUSER_EXISTS", %{"details" => %{} = details}),
+    do: safe_details(details, ~w(endUserId status matchedBy))
+
+  defp api_details(_, _), do: nil
+
+  defp safe_details(details, keys) do
     kept =
-      for key <- Lunixi.Wallet.Values.bulk_insufficient_funds_detail_fields(),
+      for key <- keys,
           value = Map.get(details, key),
           is_binary(value) and Regex.match?(~r/\A[A-Za-z0-9_.:-]{1,64}\z/, value),
           into: %{},
@@ -310,8 +319,6 @@ defmodule Lunixi.Client do
 
     if kept == %{}, do: nil, else: kept
   end
-
-  defp api_details(_, _), do: nil
 
   # `details.fields` of an order / subscription customer field error: field
   # paths only, never values.

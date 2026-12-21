@@ -17,10 +17,25 @@ defmodule Lunixi.Wallet.Payments do
   `Lunixi.Wallet.Values.basket_item_required/0` and `basket_item_optional/0`);
   the item prices add up to `amount`. `orderDescription` (at most 140
   characters) is the order title the buyer sees.
+
+  Optional `couponCode` and `pointsToUse` (positive integer string) apply a
+  coupon and loyalty points at payment; the answer adds `discountTotal`,
+  `customerCharge` (taken from the buyer's balance) and `discounts`. The
+  business receives the full `amount`.
   """
   @spec request(Wallet.client(), Wallet.fields(), String.t()) :: Wallet.result()
   def request(client, request, key),
     do: Wallet.invoke(client, "requestPayment", body: request, idempotency_key: key)
+
+  @doc """
+  Coupon / points preview at payment (`POST /payments/quote`): coupon
+  discount, points used and their value, remaining amount and the most points
+  usable. Body: `amount`, `currency` and optional `buyerWalletNo`,
+  `buyerPhone`, `couponCode`, `pointsToUse` (omit it to read only
+  `maxUsablePoints`). Reserves nothing; fees and tax are not part of it.
+  """
+  @spec quote(Wallet.client(), Wallet.fields()) :: Wallet.result()
+  def quote(client, request), do: Wallet.invoke(client, "quotePaymentDiscount", body: request)
 
   @doc "Approves a payment request: `buyerEndUserId`, `integrityHash`, `nonce` and optional `otpCode`, `trustedActionToken`. The key is required."
   @spec approve(Wallet.client(), String.t(), Wallet.fields(), String.t()) :: Wallet.result()
@@ -32,12 +47,12 @@ defmodule Lunixi.Wallet.Payments do
         idempotency_key: key
       )
 
-  @doc "Collects with the payment code the buyer shows: `code`, `amount`, `currency`, `basketItems` and optional `orderRef`, `paymentPurpose`, `locale`, `orderDescription`. The key is required."
+  @doc "Collects with the payment code the buyer shows: `code`, `amount`, `currency`, `basketItems` and optional `orderRef`, `paymentPurpose`, `locale`, `orderDescription`, `couponCode`. Points are chosen by the customer when creating the code (`pointsToUse` here is refused, 400 `WALLET_POINTS_NOT_ACCEPTED`); the answer carries `discountTotal`, `customerCharge` and `discounts`. The key is required."
   @spec collect(Wallet.client(), Wallet.fields(), String.t()) :: Wallet.result()
   def collect(client, request, key),
     do: Wallet.invoke(client, "collectByCode", body: request, idempotency_key: key)
 
-  @doc "`%{\"operation\", \"history\"}` of a payment; `operation` carries the basket (`Lunixi.Wallet.Values.basket_detail_fields/0`)."
+  @doc "`%{\"operation\", \"history\"}` of a payment; `operation` carries the basket (`Lunixi.Wallet.Values.basket_detail_fields/0`) and the coupon / points discount (`discountAmount`, `discounts`)."
   @spec get(Wallet.client(), String.t()) :: Wallet.result()
   def get(client, operation_id),
     do: Wallet.invoke(client, "getPayment", params: %{"operationId" => operation_id})

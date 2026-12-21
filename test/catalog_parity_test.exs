@@ -39,6 +39,8 @@ defmodule Lunixi.CatalogParityTest do
     "wallet.bulkPayouts" => Lunixi.Wallet.BulkPayouts,
     "wallet.rewards" => Lunixi.Wallet.Rewards,
     "wallet.promoCredits" => Lunixi.Wallet.PromoCredits,
+    "wallet.segments" => Lunixi.Wallet.Segments,
+    "wallet.loyalty" => Lunixi.Wallet.Loyalty,
     "wallet.referrals" => Lunixi.Wallet.Referrals,
     "wallet.coupons" => Lunixi.Wallet.Coupons,
     "wallet.quests" => Lunixi.Wallet.Quests,

@@ -6,8 +6,9 @@ defmodule Lunixi.Wallet do
   The calls are grouped by area, as in the other Lunixi SDKs:
   `Lunixi.Wallet.Programs`, `EndUsers`, `Wallets`, `Deposits`, `Corporate`,
   `Fees`, `Transfers`, `Withdrawals`, `Operations`, `Topups`, `Payments`,
-  `Qr`, `BulkPayouts`, `Rewards`, `PromoCredits`, `Referrals`, `Coupons`,
-  `Quests`, `Leaderboards`, `Campaigns` and `CustomerSessions`;
+  `Qr`, `BulkPayouts`, `Rewards`, `PromoCredits`, `Segments`, `Loyalty`,
+  `Referrals`, `Coupons`, `Quests`, `Leaderboards`, `Campaigns` and
+  `CustomerSessions`;
   `Lunixi.Wallet.Portal` calls the
   customer's own portal routes with a merchant-vouched customer session
   (`portal/4`). Every call is signed, reads included; the

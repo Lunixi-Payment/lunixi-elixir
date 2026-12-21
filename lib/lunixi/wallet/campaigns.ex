@@ -110,6 +110,15 @@ defmodule Lunixi.Wallet.Campaigns do
       )
 
   @doc """
+  Resumes a paused campaign on its approved version
+  (`POST /campaigns/:campaignId/resume`); not a new go-live. 409
+  `WALLET_CAMPAIGN_ENDS_AT_PASSED` / `WALLET_CAMPAIGN_BUDGET_EXHAUSTED`.
+  """
+  @spec resume(Wallet.client(), String.t()) :: Wallet.result()
+  def resume(client, campaign_id),
+    do: Wallet.invoke(client, "resumeCampaign", params: %{"campaignId" => campaign_id})
+
+  @doc """
   Replaces what the customer sees (displayMetadata)
   (`PUT /campaigns/:campaignId/display`). Body: `displayMetadata`.
   """
@@ -135,6 +144,23 @@ defmodule Lunixi.Wallet.Campaigns do
       Wallet.invoke(
         client,
         "updateCampaignEngagementSettings",
+        params: %{"campaignId" => campaign_id},
+        body: request
+      )
+
+  @doc """
+  Payment-time use of a coupon campaign's coupons, also on a live campaign
+  (`PUT /campaigns/:campaignId/coupon-payment`). Body: `usableAtPayment`
+  (boolean); optional `minPaymentAmountMinor` (positive integer string, only
+  when on). Turning it on needs a cash reward and a named payer account.
+  """
+  @spec update_coupon_payment_settings(Wallet.client(), String.t(), Wallet.fields()) ::
+          Wallet.result()
+  def update_coupon_payment_settings(client, campaign_id, request),
+    do:
+      Wallet.invoke(
+        client,
+        "updateCampaignCouponPaymentSettings",
         params: %{"campaignId" => campaign_id},
         body: request
       )
@@ -229,5 +255,88 @@ defmodule Lunixi.Wallet.Campaigns do
         "getCampaignEngagementReport",
         params: %{"campaignId" => campaign_id},
         query: filters
+      )
+
+  @doc """
+  Requests a new total budget for a live campaign you fund yourself (not
+  business-funded); another authorised person approves it in the panel
+  (`POST /campaigns/:campaignId/budget-changes`). Body: `newBudgetMinor`
+  (positive integer string, not below spent + reserved), `reason` (3-400
+  characters). Returns `change`.
+  """
+  @spec request_budget_change(Wallet.client(), String.t(), Wallet.fields()) :: Wallet.result()
+  def request_budget_change(client, campaign_id, request),
+    do:
+      Wallet.invoke(
+        client,
+        "requestCampaignBudgetChange",
+        params: %{"campaignId" => campaign_id},
+        body: request
+      )
+
+  @doc """
+  Budget change requests of a campaign and their decisions, newest first, as
+  `changes` (`GET /campaigns/:campaignId/budget-changes`). Filters: `status`
+  (`PENDING`, `APPLIED`, `REJECTED`, `CANCELLED`), `limit` (1-100, default 20).
+  """
+  @spec list_budget_changes(Wallet.client(), String.t(), Wallet.fields()) :: Wallet.result()
+  def list_budget_changes(client, campaign_id, filters \\ %{}),
+    do:
+      Wallet.invoke(
+        client,
+        "listCampaignBudgetChanges",
+        params: %{"campaignId" => campaign_id},
+        query: filters
+      )
+
+  @doc """
+  The campaign announcement: `announcement` (nil without one) and `editable`
+  (`GET /campaigns/:campaignId/announcement`).
+  """
+  @spec get_announcement(Wallet.client(), String.t()) :: Wallet.result()
+  def get_announcement(client, campaign_id),
+    do: Wallet.invoke(client, "getCampaignAnnouncement", params: %{"campaignId" => campaign_id})
+
+  @doc """
+  Saves the announcement sent once when the campaign first goes live; only
+  before that (`PUT /campaigns/:campaignId/announcement`). Body: `channels`
+  (1-3 of `IN_APP`, `EMAIL`, `SMS`), `audience` (`CAMPAIGN_ELIGIBLE` or
+  `SEGMENT`), `segmentId` (required with `SEGMENT`), `title` (1-160, one
+  line), `body` (1-4000; at most 320 with `SMS`), optional `sendAt` (ISO 8601
+  with a time zone; sent at the later of first go-live and `sendAt`).
+  """
+  @spec set_announcement(Wallet.client(), String.t(), Wallet.fields()) :: Wallet.result()
+  def set_announcement(client, campaign_id, request),
+    do:
+      Wallet.invoke(
+        client,
+        "setCampaignAnnouncement",
+        params: %{"campaignId" => campaign_id},
+        body: request
+      )
+
+  @doc """
+  Removes the announcement; only before the campaign first goes live
+  (`DELETE /campaigns/:campaignId/announcement`).
+  """
+  @spec remove_announcement(Wallet.client(), String.t()) :: Wallet.result()
+  def remove_announcement(client, campaign_id),
+    do:
+      Wallet.invoke(client, "removeCampaignAnnouncement", params: %{"campaignId" => campaign_id})
+
+  @doc """
+  How many consenting customers the announcement would reach now:
+  `recipients`, `byChannel`, `scanned`, `capped`. Same body as
+  `set_announcement/3`; saves nothing
+  (`POST /campaigns/:campaignId/announcement/preview`).
+  """
+  @spec preview_announcement(Wallet.client(), String.t(), Wallet.fields()) :: Wallet.result()
+  def preview_announcement(client, campaign_id, request),
+    do:
+      Wallet.invoke(
+        client,
+        "previewCampaignAnnouncement",
+        params: %{"campaignId" => campaign_id},
+        body: request
       )
 end

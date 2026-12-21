@@ -33,8 +33,10 @@ defmodule Lunixi.Error do
   because the fee changed since the quote (`WALLET_VALIDATION`, see
   `Lunixi.Wallet.Values.fee_requote_required?/1`). `details` keeps only the
   amounts of a 422 `WALLET_BULK_INSUFFICIENT_FUNDS`
-  (`Lunixi.Wallet.Values.bulk_insufficient_funds_detail_fields/0`, short
-  identifier or digit values); `nil` otherwise.
+  (`Lunixi.Wallet.Values.bulk_insufficient_funds_detail_fields/0`) and the
+  `endUserId`, `status` and `matchedBy` of the end user a 409
+  `WALLET_ENDUSER_EXISTS` found (short identifier or digit values); `nil`
+  otherwise.
 
   `reason` is the sub-reason of a local `:invalid` error when the check has
   one, never a value: for an agent endpoint domain the server's rejection

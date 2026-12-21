@@ -7,7 +7,8 @@ defmodule Lunixi.Wallet.Rewards do
 
   @doc """
   Reward event types defined for your program (`GET /reward-event-types`).
-  Filters: `programId`.
+  Filters: `programId`, `status` (`ACTIVE`, `DISABLED`, `ARCHIVED`; all when
+  omitted).
   """
   @spec list_event_types(Wallet.client(), Wallet.fields()) :: Wallet.page()
   def list_event_types(client, filters \\ %{}),
@@ -100,6 +101,19 @@ defmodule Lunixi.Wallet.Rewards do
     do: Wallet.invoke(client, "exportRewardGrants", query: filters)
 
   @doc """
+  The unified reward ledger: every reward type (cashback, event, referral,
+  promo credit, coupon, quest, leaderboard, badge) in one stream, oldest
+  first, as rows and nextCursor; amounts are minor-unit strings
+  (`GET /reward-ledger/export`). Filters: `from`, `to` (window at most 366
+  days), `campaignId`, `endUserId`, `types` (comma-separated, e.g.
+  `CASHBACK,BADGE`), `limit` (1-1000), `cursor`. Permission
+  `wallet:report:read`.
+  """
+  @spec export_ledger(Wallet.client(), Wallet.fields()) :: Wallet.result()
+  def export_ledger(client, filters \\ %{}),
+    do: Wallet.invoke(client, "exportRewardLedger", query: filters)
+
+  @doc """
   What the end user can earn now (campaigns open to them)
   (`GET /end-users/:endUserId/earn-opportunities`). Filters: `programId`,
   `language` (`programId` required).
@@ -110,6 +124,21 @@ defmodule Lunixi.Wallet.Rewards do
       Wallet.invoke(
         client,
         "getEarnOpportunities",
+        params: %{"endUserId" => end_user_id},
+        query: filters
+      )
+
+  @doc """
+  The end user's reward movements (cashback, event reward, referral, promo
+  credit, coupon, quest, leaderboard), newest first
+  (`GET /end-users/:endUserId/reward-history`). Filters: `language`, `limit`
+  (1-100), `cursor`, `kinds` (comma-separated, e.g. `CASHBACK,EVENT,REFERRAL`;
+  at most 10). Permission `wallet:enduser:read`.
+  """
+  @spec list_history(Wallet.client(), String.t(), Wallet.fields()) :: Wallet.page()
+  def list_history(client, end_user_id, filters \\ %{}),
+    do:
+      Wallet.page(client, "listEndUserRewardHistory",
         params: %{"endUserId" => end_user_id},
         query: filters
       )

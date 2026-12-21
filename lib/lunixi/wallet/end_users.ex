@@ -52,6 +52,38 @@ defmodule Lunixi.Wallet.EndUsers do
         idempotency_key: key
       )
 
+  @doc """
+  Closes an end user (`POST /end-users/{endUserId}/close`), optional `reason`.
+  Every balance must be zero (409 `WALLET_BALANCE_NOT_ZERO`) and nothing may
+  be pending (409 `WALLET_ENDUSER_PENDING_OPERATIONS`); pending rewards are
+  taken back. The key is required.
+  """
+  @spec close(Wallet.client(), String.t(), String.t(), Wallet.fields()) :: Wallet.result()
+  def close(client, end_user_id, key, request \\ %{}),
+    do:
+      Wallet.invoke(client, "closeEndUser",
+        params: %{"endUserId" => end_user_id},
+        body: request,
+        idempotency_key: key
+      )
+
+  @doc """
+  Reopens a CLOSED end user, a returning customer
+  (`POST /end-users/{endUserId}/reopen`), optional `reason` and
+  `externalCustomerId` (the customer's new number at your business; kept when
+  omitted). When another end user has it the gateway answers 409
+  `WALLET_ENDUSER_EXISTS`; `Lunixi.Error.details` carries its `endUserId`,
+  `status` and `matchedBy`. The key is required.
+  """
+  @spec reopen(Wallet.client(), String.t(), String.t(), Wallet.fields()) :: Wallet.result()
+  def reopen(client, end_user_id, key, request \\ %{}),
+    do:
+      Wallet.invoke(client, "reopenEndUser",
+        params: %{"endUserId" => end_user_id},
+        body: request,
+        idempotency_key: key
+      )
+
   @doc "Balances of the end user's accounts (`GET /end-users/{endUserId}/balances`)."
   @spec get_balances(Wallet.client(), String.t()) :: Wallet.result()
   def get_balances(client, end_user_id),

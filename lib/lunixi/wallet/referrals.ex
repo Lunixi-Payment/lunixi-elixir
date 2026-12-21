@@ -30,7 +30,8 @@ defmodule Lunixi.Wallet.Referrals do
 
   @doc """
   The end user's referral summary (code, invites, rewards)
-  (`GET /end-users/:endUserId/referral`). Filters: `language`.
+  (`GET /end-users/:endUserId/referral`). `rewardAvailable`: the referral
+  campaign is live and its budget is not used up. Filters: `language`.
   """
   @spec get_summary(Wallet.client(), String.t(), Wallet.fields()) :: Wallet.result()
   def get_summary(client, end_user_id, filters \\ %{}),
@@ -44,7 +45,11 @@ defmodule Lunixi.Wallet.Referrals do
 
   @doc """
   Invites a phone number on behalf of the end user
-  (`POST /end-users/:endUserId/referral-invites`). Body: `phone`.
+  (`POST /end-users/:endUserId/referral-invites`). Body: `phone`; optional
+  `sendSms` (`true`: Lunixi sends the invite SMS with the SMS provider your
+  business set up in the panel; without one, 422 and no invite is recorded)
+  and `language`. The answer carries `invite` and `smsStatus` (`nil` without
+  `sendSms`, else `QUEUED`).
   """
   @spec create_invite(Wallet.client(), String.t(), Wallet.fields()) :: Wallet.result()
   def create_invite(client, end_user_id, request),

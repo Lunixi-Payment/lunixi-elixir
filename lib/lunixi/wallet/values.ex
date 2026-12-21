@@ -63,6 +63,18 @@ defmodule Lunixi.Wallet.Values do
       idempotency_key: true,
       optional: ~w(reason)
     },
+    "closeEndUser" => %{
+      method: "POST",
+      path: "/api/v1/wallet/end-users/:endUserId/close",
+      idempotency_key: true,
+      optional: ~w(reason)
+    },
+    "reopenEndUser" => %{
+      method: "POST",
+      path: "/api/v1/wallet/end-users/:endUserId/reopen",
+      idempotency_key: true,
+      optional: ~w(reason externalCustomerId)
+    },
     "getBalances" => %{
       method: "GET",
       path: "/api/v1/wallet/end-users/:endUserId/balances",
@@ -281,7 +293,16 @@ defmodule Lunixi.Wallet.Values do
       idempotency_key: true,
       required: ~w(amount currency paymentPurpose basketItems),
       optional:
-        ~w(buyerWalletNo buyerPhone orderRef cashierRef otpDestination otpChannel locale orderDescription)
+        ~w(buyerWalletNo buyerPhone orderRef cashierRef otpDestination otpChannel locale orderDescription couponCode pointsToUse)
+    },
+    # Coupon / points preview at payment: reserves nothing; fees and tax are
+    # not part of it.
+    "quotePaymentDiscount" => %{
+      method: "POST",
+      path: "/api/v1/wallet/payments/quote",
+      idempotency_key: false,
+      required: ~w(amount currency),
+      optional: ~w(buyerWalletNo buyerPhone couponCode pointsToUse)
     },
     "approvePayment" => %{
       method: "POST",
@@ -295,7 +316,9 @@ defmodule Lunixi.Wallet.Values do
       path: "/api/v1/wallet/collect",
       idempotency_key: true,
       required: ~w(code amount currency basketItems),
-      optional: ~w(orderRef paymentPurpose locale orderDescription)
+      # No pointsToUse: the customer attaches points to the payment code in the
+      # app (400 WALLET_POINTS_NOT_ACCEPTED).
+      optional: ~w(orderRef paymentPurpose locale orderDescription couponCode)
     },
     "getPayment" => %{
       method: "GET",
@@ -404,7 +427,7 @@ defmodule Lunixi.Wallet.Values do
       method: "GET",
       path: "/api/v1/wallet/reward-event-types",
       idempotency_key: false,
-      query: ~w(programId)
+      query: ~w(programId status)
     },
     "submitRewardEvent" => %{
       method: "POST",
@@ -468,6 +491,12 @@ defmodule Lunixi.Wallet.Values do
       query: ~w(programId language),
       required_query: ~w(programId)
     },
+    "listEndUserRewardHistory" => %{
+      method: "GET",
+      path: "/api/v1/wallet/end-users/:endUserId/reward-history",
+      idempotency_key: false,
+      query: ~w(language limit cursor kinds)
+    },
     # Promo credit, granted from a campaign budget.
     "grantPromoCredit" => %{
       method: "POST",
@@ -487,6 +516,57 @@ defmodule Lunixi.Wallet.Values do
       path: "/api/v1/wallet/promo-credits/:promoCreditId/reverse",
       idempotency_key: false,
       optional: ~w(reason)
+    },
+    # Unified reward ledger: every reward type in one stream; types comma-separated.
+    "exportRewardLedger" => %{
+      method: "GET",
+      path: "/api/v1/wallet/reward-ledger/export",
+      idempotency_key: false,
+      query: ~w(from to campaignId endUserId types limit cursor)
+    },
+    # Customer groups (segments): lists, members, bulk add / remove on a manual group.
+    "listSegments" => %{
+      method: "GET",
+      path: "/api/v1/wallet/segments",
+      idempotency_key: false,
+      query: ~w(programId)
+    },
+    "listSegmentMembers" => %{
+      method: "GET",
+      path: "/api/v1/wallet/segments/:segmentId/members",
+      idempotency_key: false,
+      query: ~w(limit cursor)
+    },
+    "addSegmentMembers" => %{
+      method: "POST",
+      path: "/api/v1/wallet/segments/:segmentId/members",
+      idempotency_key: true,
+      required: ~w(endUserIds reason)
+    },
+    "removeSegmentMembers" => %{
+      method: "POST",
+      path: "/api/v1/wallet/segments/:segmentId/members/remove",
+      idempotency_key: true,
+      required: ~w(endUserIds reason)
+    },
+    # Loyalty: summary (points, expiring points, tier, badges), points ledger, redeem.
+    "getLoyaltySummary" => %{
+      method: "GET",
+      path: "/api/v1/wallet/end-users/:endUserId/loyalty",
+      idempotency_key: false,
+      query: ~w(loyaltyProgramId expiringWithinDays)
+    },
+    "listLoyaltyLedger" => %{
+      method: "GET",
+      path: "/api/v1/wallet/end-users/:endUserId/loyalty/ledger",
+      idempotency_key: false,
+      query: ~w(loyaltyProgramId limit cursor)
+    },
+    "redeemLoyaltyPoints" => %{
+      method: "POST",
+      path: "/api/v1/wallet/end-users/:endUserId/loyalty/redeem",
+      idempotency_key: true,
+      required: ~w(loyaltyProgramId walletAccountId points)
     },
     # Referrals (invite and earn).
     "getOrCreateReferralCode" => %{
@@ -511,7 +591,8 @@ defmodule Lunixi.Wallet.Values do
       method: "POST",
       path: "/api/v1/wallet/end-users/:endUserId/referral-invites",
       idempotency_key: false,
-      required: ~w(phone)
+      required: ~w(phone),
+      optional: ~w(sendSms language)
     },
     "listReferralInvites" => %{
       method: "GET",
@@ -707,6 +788,11 @@ defmodule Lunixi.Wallet.Values do
       idempotency_key: false,
       required: ~w(targetStatus)
     },
+    "resumeCampaign" => %{
+      method: "POST",
+      path: "/api/v1/wallet/campaigns/:campaignId/resume",
+      idempotency_key: false
+    },
     "updateCampaignDisplay" => %{
       method: "PUT",
       path: "/api/v1/wallet/campaigns/:campaignId/display",
@@ -718,6 +804,13 @@ defmodule Lunixi.Wallet.Values do
       path: "/api/v1/wallet/campaigns/:campaignId/engagement-settings",
       idempotency_key: false,
       optional: ~w(rewardType rewardOptions variants)
+    },
+    "updateCampaignCouponPaymentSettings" => %{
+      method: "PUT",
+      path: "/api/v1/wallet/campaigns/:campaignId/coupon-payment",
+      idempotency_key: false,
+      required: ~w(usableAtPayment),
+      optional: ~w(minPaymentAmountMinor)
     },
     "requestSponsorActivation" => %{
       method: "POST",
@@ -762,6 +855,46 @@ defmodule Lunixi.Wallet.Values do
       path: "/api/v1/wallet/campaigns/:campaignId/engagement-report",
       idempotency_key: false,
       query: ~w(from to)
+    },
+    # Budget change of a live campaign you fund yourself (not business-funded);
+    # another person approves it in the panel.
+    "requestCampaignBudgetChange" => %{
+      method: "POST",
+      path: "/api/v1/wallet/campaigns/:campaignId/budget-changes",
+      idempotency_key: false,
+      required: ~w(newBudgetMinor reason)
+    },
+    "listCampaignBudgetChanges" => %{
+      method: "GET",
+      path: "/api/v1/wallet/campaigns/:campaignId/budget-changes",
+      idempotency_key: false,
+      query: ~w(status limit)
+    },
+    # Campaign announcement: sent once when the campaign first goes live;
+    # changeable only before that.
+    "getCampaignAnnouncement" => %{
+      method: "GET",
+      path: "/api/v1/wallet/campaigns/:campaignId/announcement",
+      idempotency_key: false
+    },
+    "setCampaignAnnouncement" => %{
+      method: "PUT",
+      path: "/api/v1/wallet/campaigns/:campaignId/announcement",
+      idempotency_key: false,
+      required: ~w(channels audience title body),
+      optional: ~w(segmentId sendAt)
+    },
+    "removeCampaignAnnouncement" => %{
+      method: "DELETE",
+      path: "/api/v1/wallet/campaigns/:campaignId/announcement",
+      idempotency_key: false
+    },
+    "previewCampaignAnnouncement" => %{
+      method: "POST",
+      path: "/api/v1/wallet/campaigns/:campaignId/announcement/preview",
+      idempotency_key: false,
+      required: ~w(channels audience title body),
+      optional: ~w(segmentId sendAt)
     },
     # Top-up by open banking / request-to-pay / shopping loan (method); the loan
     # steps follow the operation the method top-up returned.
