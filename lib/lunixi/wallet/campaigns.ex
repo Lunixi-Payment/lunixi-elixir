@@ -21,7 +21,7 @@ defmodule Lunixi.Wallet.Campaigns do
   def create_from_template(client, request),
     do: Wallet.invoke(client, "createCampaignFromTemplate", body: request)
 
-  @doc "Campaigns (`GET /campaigns`). Filters: `programId`, `kind`."
+  @doc "Campaigns (`GET /campaigns`). Filters: `programId`, `kind`, `merchantId` (campaigns at this business)."
   @spec list(Wallet.client(), Wallet.fields()) :: Wallet.page()
   def list(client, filters \\ %{}), do: Wallet.page(client, "listCampaigns", query: filters)
 

@@ -488,7 +488,7 @@ defmodule Lunixi.Wallet.Values do
       method: "GET",
       path: "/api/v1/wallet/end-users/:endUserId/earn-opportunities",
       idempotency_key: false,
-      query: ~w(programId language),
+      query: ~w(programId language merchantId),
       required_query: ~w(programId)
     },
     "listEndUserRewardHistory" => %{
@@ -744,7 +744,7 @@ defmodule Lunixi.Wallet.Values do
       method: "GET",
       path: "/api/v1/wallet/campaigns",
       idempotency_key: false,
-      query: ~w(programId kind)
+      query: ~w(programId kind merchantId)
     },
     "createCampaign" => %{
       method: "POST",
@@ -752,7 +752,7 @@ defmodule Lunixi.Wallet.Values do
       idempotency_key: false,
       required: ~w(programId name asset),
       optional:
-        ~w(payerType payerAccountRef accrualTiming accrualDelayDays startsAt endsAt stackable priority exclusiveGroup perOperationCapMinor minTransactionAmountMinor totalBudgetMinor perUserCapMinor displayMetadata ruleSet calculatorType calculatorParams kind rewardForm rewardTransferable rewardExpiryDays rewardConfig rewardLimits reviewTimeoutHours reviewTimeoutAction budgetAlertPercent paidRewardOnReversal rewardType rewardOptions variants)
+        ~w(payerType payerAccountRef accrualTiming accrualDelayDays startsAt endsAt stackable priority exclusiveGroup perOperationCapMinor minTransactionAmountMinor totalBudgetMinor perUserCapMinor displayMetadata ruleSet calculatorType calculatorParams kind rewardForm rewardTransferable rewardExpiryDays rewardConfig rewardLimits reviewTimeoutHours reviewTimeoutAction budgetAlertPercent paidRewardOnReversal rewardType rewardOptions variants ownerMerchantId)
     },
     "getCampaign" => %{
       method: "GET",

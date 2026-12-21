@@ -116,7 +116,7 @@ defmodule Lunixi.Wallet.Rewards do
   @doc """
   What the end user can earn now (campaigns open to them)
   (`GET /end-users/:endUserId/earn-opportunities`). Filters: `programId`,
-  `language` (`programId` required).
+  `language`, `merchantId` (only campaigns at this business) (`programId` required).
   """
   @spec get_earn_opportunities(Wallet.client(), String.t(), Wallet.fields()) :: Wallet.result()
   def get_earn_opportunities(client, end_user_id, filters),
