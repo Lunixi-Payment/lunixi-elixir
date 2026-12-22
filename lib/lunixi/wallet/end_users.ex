@@ -8,6 +8,10 @@ defmodule Lunixi.Wallet.EndUsers do
   `kycRef`, `kycLevelCache`, `displayName`, `corporateAccountId`,
   `defaultCurrency`, `customerContact`. The key is required.
 
+  `phone` is required for PERSONAL. A BUSINESS end user may be opened without
+  it; then `externalCustomerId` is required, `phoneMasked` is `nil` and the
+  wallet cannot be found by phone.
+
   `customerContact: %{"email" => ...}` pins the address the customer session
   code goes to (it cannot be changed through the API later); it requires
   `externalCustomerId` and `accountType: "PERSONAL"` and is checked before

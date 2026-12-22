@@ -28,6 +28,20 @@ defmodule Lunixi.Wallet.Payments do
     do: Wallet.invoke(client, "requestPayment", body: request, idempotency_key: key)
 
   @doc """
+  Platform payment (`POST /payments/platform/buy`, key permission
+  `wallet:payment:platform`): the buyer pays any business wallet of the
+  program, named by the business's own customer id
+  (`businessExternalCustomerId`, required). The buyer is
+  `buyerExternalCustomerId`, `buyerWalletNo` or `buyerPhone`. Same body as
+  `request/3` without `cashierRef` (400); same answer. Approve with
+  `approve/4`; with this permission `refund/4` works only on payments started
+  here. The key is required.
+  """
+  @spec platform_buy(Wallet.client(), Wallet.fields(), String.t()) :: Wallet.result()
+  def platform_buy(client, request, key),
+    do: Wallet.invoke(client, "requestPlatformPayment", body: request, idempotency_key: key)
+
+  @doc """
   Coupon / points preview at payment (`POST /payments/quote`): coupon
   discount, points used and their value, remaining amount and the most points
   usable. Body: `amount`, `currency` and optional `buyerWalletNo`,

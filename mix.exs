@@ -4,7 +4,7 @@ defmodule Lunixi.MixProject do
   def project do
     [
       app: :lunixi,
-      version: "2.16.0",
+      version: "2.17.0",
       elixir: "~> 1.20",
       start_permanent: Mix.env() == :prod,
       deps: deps(),

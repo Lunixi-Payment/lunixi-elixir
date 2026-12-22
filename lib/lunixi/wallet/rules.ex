@@ -234,12 +234,29 @@ defmodule Lunixi.Wallet.Rules do
   def end_user_request(request) do
     Routes.checked(fn ->
       plain = Routes.fields(request || %{}, "WALLET_REQUEST")
+      end_user_phone!(plain)
 
       if is_nil(plain["customerContact"]),
         do: plain,
         else: Map.put(plain, "customerContact", customer_contact!(plain))
     end)
   end
+
+  # phone is required for PERSONAL. A BUSINESS end user may be opened without
+  # it; then externalCustomerId is required (the wallet cannot be found by phone).
+  defp end_user_phone!(plain) do
+    unless text?(plain["phone"]) do
+      if plain["accountType"] != "BUSINESS",
+        do: Routes.fail!("WALLET_REQUIRED", ["createEndUser.phone"])
+
+      if not text?(plain["externalCustomerId"]),
+        do: Routes.fail!("WALLET_REQUIRED", ["createEndUser.externalCustomerId"])
+    end
+
+    :ok
+  end
+
+  defp text?(value), do: is_binary(value) and String.trim(value) != ""
 
   @doc false
   # X-Lunixi-End-User-Ip: the end user's IP (IPv4 or IPv6), trimmed; a signal only.

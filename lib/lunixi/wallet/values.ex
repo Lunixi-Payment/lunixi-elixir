@@ -31,13 +31,15 @@ defmodule Lunixi.Wallet.Values do
       method: "POST",
       path: "/api/v1/wallet/end-users",
       idempotency_key: true,
-      required: ~w(programId accountType phone),
+      # phone: required for PERSONAL; a BUSINESS end user without it needs
+      # externalCustomerId (it cannot be found by phone).
+      required: ~w(programId accountType),
       # customerContact: %{"email" => ...} pins the code address of the customer
       # session (requires externalCustomerId and accountType PERSONAL). referralCode:
       # the code the customer signed up with; deviceRef: your device reference for
       # referral abuse checks.
       optional:
-        ~w(externalCustomerId kycRef kycLevelCache displayName corporateAccountId defaultCurrency customerContact referralCode deviceRef)
+        ~w(phone externalCustomerId kycRef kycLevelCache displayName corporateAccountId defaultCurrency customerContact referralCode deviceRef)
     },
     "listEndUsers" => %{
       method: "GET",
@@ -195,6 +197,23 @@ defmodule Lunixi.Wallet.Values do
       required: ~w(endUserId operationId integrityHash nonce),
       optional: ~w(otpCode trustedActionToken)
     },
+    # Sends the code again: merchant-API transfers waiting for the code only;
+    # no key.
+    "resendW2WOtp" => %{
+      method: "POST",
+      path: "/api/v1/wallet/transfers/w2w/:operationId/otp/resend",
+      idempotency_key: false,
+      required: ~w(endUserId),
+      optional: ~w(otpDestination locale)
+    },
+    # Cancels a merchant-API transfer that is not completed (FAILED,
+    # WALLET_TRANSFER_CANCELLED); no key, a repeat returns the same answer.
+    "cancelW2W" => %{
+      method: "POST",
+      path: "/api/v1/wallet/transfers/w2w/:operationId/cancel",
+      idempotency_key: false,
+      required: ~w(endUserId)
+    },
     "quoteW2Iban" => %{
       method: "POST",
       path: "/api/v1/wallet/transfers/w2iban/quote",
@@ -249,7 +268,8 @@ defmodule Lunixi.Wallet.Values do
       path: "/api/v1/wallet/operations",
       idempotency_key: false,
       query:
-        ~w(endUserId walletAccountId status operationType destinationWalletAccountId participantWalletAccountId limit cursor)
+        ~w(endUserId walletAccountId status operationType destinationWalletAccountId participantWalletAccountId
+           createdFrom createdTo orderRefPrefix idempotencyKey limit cursor)
     },
     "getOperation" => %{
       method: "GET",
@@ -294,6 +314,16 @@ defmodule Lunixi.Wallet.Values do
       required: ~w(amount currency paymentPurpose basketItems),
       optional:
         ~w(buyerWalletNo buyerPhone orderRef cashierRef otpDestination otpChannel locale orderDescription couponCode pointsToUse)
+    },
+    # Platform payment (wallet:payment:platform): no cashierRef, no
+    # businessAccountId.
+    "requestPlatformPayment" => %{
+      method: "POST",
+      path: "/api/v1/wallet/payments/platform/buy",
+      idempotency_key: true,
+      required: ~w(amount currency paymentPurpose basketItems businessExternalCustomerId),
+      optional:
+        ~w(buyerWalletNo buyerPhone buyerExternalCustomerId orderRef otpDestination otpChannel locale orderDescription couponCode pointsToUse)
     },
     # Coupon / points preview at payment: reserves nothing; fees and tax are
     # not part of it.

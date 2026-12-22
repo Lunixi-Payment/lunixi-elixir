@@ -53,6 +53,55 @@ defmodule Lunixi.WalletTest do
            }
   end
 
+  test "a business end user without phone, a W2W cancel and the operation lookup filters" do
+    client =
+      start_client(fn _ ->
+        {200,
+         ~s({"data":{"operationId":"op1","status":"FAILED","failureCode":"WALLET_TRANSFER_CANCELLED"}})}
+      end)
+
+    business = %{programId: "p1", accountType: "BUSINESS", externalCustomerId: "biz-1"}
+    assert {:ok, _} = EndUsers.create(client, business, @key)
+
+    assert Jason.decode!(sent().body) == %{
+             "programId" => "p1",
+             "accountType" => "BUSINESS",
+             "externalCustomerId" => "biz-1"
+           }
+
+    assert {:ok, %{"failureCode" => "WALLET_TRANSFER_CANCELLED"}} =
+             Transfers.cancel_w2w(client, @op, %{endUserId: "eu1"})
+
+    cancel = sent()
+    assert cancel.method == "POST"
+    assert cancel.path == "/api/v1/wallet/transfers/w2w/#{@op}/cancel"
+    refute Map.has_key?(cancel.headers, "idempotency-key")
+    assert Jason.decode!(cancel.body) == %{"endUserId" => "eu1"}
+
+    assert {:ok, _} =
+             Operations.list(client, %{
+               "createdFrom" => "2026-12-22T00:00:00Z",
+               "orderRefPrefix" => "TABLE-12-",
+               "idempotencyKey" => "ord-1"
+             })
+
+    query = sent().path |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
+
+    assert query == %{
+             "createdFrom" => "2026-12-22T00:00:00Z",
+             "orderRefPrefix" => "TABLE-12-",
+             "idempotencyKey" => "ord-1"
+           }
+
+    assert {:error, %Error{kind: :invalid}} =
+             EndUsers.create(client, %{programId: "p1", accountType: "PERSONAL"}, @key)
+
+    assert {:error, %Error{kind: :invalid}} =
+             EndUsers.create(client, %{programId: "p1", accountType: "BUSINESS"}, @key)
+
+    refute_received {:request, _}
+  end
+
   test "path parameters are encoded and filters become the query" do
     client = start_client(fn _ -> {200, ~s({"data":{}})} end)
 
