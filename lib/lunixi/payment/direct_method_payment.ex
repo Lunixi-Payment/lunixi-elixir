@@ -146,6 +146,22 @@ defmodule Lunixi.Payment.DirectMethodPayment do
     end
   end
 
+  @doc """
+  Any method other than card: the method's `pricing.quoteToken` from
+  `Lunixi.Payments.list_payment_methods/3` with this amount and currency;
+  required when the method has `pricing`. `amount` stays the sale amount and the
+  buyer pays `pricing.chargeAmount`. A missing, expired or outdated quote is a
+  409 `payment.method_fee.*` with the current price in `details.pricing`.
+  """
+  @spec with_method_fee_quote_token(t(), String.t()) :: t()
+  def with_method_fee_quote_token(request, value) do
+    update(request, fn request ->
+      if Method.fee_quote_token?(value),
+        do: put(request, "methodFeeQuoteToken", value),
+        else: fail(request, "METHOD_FEE_QUOTE_TOKEN")
+    end)
+  end
+
   @doc "Card only: `true` charges with 3D Secure."
   @spec with_force_3d(t(), boolean()) :: t()
   def with_force_3d(request, value), do: boolean(request, "force3D", value)
@@ -261,6 +277,7 @@ defmodule Lunixi.Payment.DirectMethodPayment do
          {:ok, method} <- Method.normalize(body["paymentMethod"]),
          {:ok, name} <- Method.block_name(method),
          :ok <- card_only_fields(method, body),
+         :ok <- fee_quote(method, body["methodFeeQuoteToken"]),
          :ok <- other_blocks(name, body),
          {:ok, block} <- own_block(method, name, body),
          {:ok, block} <- plan(method, block, body["amount"]),
@@ -331,6 +348,14 @@ defmodule Lunixi.Payment.DirectMethodPayment do
     if Enum.any?(Method.card_only_fields(), &(not is_nil(body[&1]))),
       do: Error.invalid("CARD_ONLY_FIELD"),
       else: :ok
+  end
+
+  defp fee_quote(_, nil), do: :ok
+
+  defp fee_quote(method, token) do
+    if method != "CARD" and Method.fee_quote_token?(token),
+      do: :ok,
+      else: Error.invalid("METHOD_FEE_QUOTE_TOKEN")
   end
 
   defp other_blocks(name, body) do

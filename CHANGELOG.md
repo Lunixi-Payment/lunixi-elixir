@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.0 — 2026-12-27
+
+- Payment methods: a method whose commission you pass on to the buyer now carries `pricing` when you list the methods with an amount and currency. Show `pricing.chargeAmount` and start the payment with `methodFeeQuoteToken` (direct payment and non-card split legs); `amount` stays the sale amount.
+
 ## 2.18.0 — 2026-12-27
 
 - Wallet funding cards: new `Lunixi.Wallet.EndUsers.start_funding_card_setup(client, end_user_id, request, key)` starts adding a card to the end user's wallet without a charge (`POST /api/v1/wallet/end-users/{endUserId}/funding-cards/setup`, Idempotency-Key required): `buyer` and `billingAddress` required (as for a card top-up), `returnUrl` (https, at most 2048, no fragment; `setupId` and `status` are added to it) and `shippingAddress` optional. Send the customer to `url` (valid 30 minutes). The answer carries `setupId`, `status` (`PENDING`, `COMPLETED`, `FAILED`), `url`, `expiresAt`, `cardId`, `card`, `alreadySaved` (the card was already in the wallet; its existing `cardId` is returned) and `failureReason`. New `Lunixi.Wallet.EndUsers.get_funding_card_setup(client, end_user_id, setup_id)` (`GET /api/v1/wallet/end-users/{endUserId}/funding-cards/setups/{setupId}`; the same shape, `url` only while `PENDING`), `Lunixi.Wallet.EndUsers.list_funding_cards(client, end_user_id)` (`GET /api/v1/wallet/end-users/{endUserId}/funding-cards`; masked cards only, with `cardStorageEnabled`) and `Lunixi.Wallet.EndUsers.delete_funding_card(client, end_user_id, card_id)` (`DELETE /api/v1/wallet/end-users/{endUserId}/funding-cards/{cardId}`). The result also comes as the new webhooks `wallet.funding_card.added` and `wallet.funding_card.failed`.

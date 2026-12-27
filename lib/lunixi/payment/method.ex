@@ -14,7 +14,7 @@ defmodule Lunixi.Payment.Method do
   @aliases %{"QR" => "QR_CODE"}
   @code_pattern ~r/\A[A-Z][A-Z0-9_]{0,31}\z/
 
-  @fields_without_blocks ~w(paymentMethod amount currency orderId paymentChannel paymentGroup callbackUrl locale description customerId preauth buyer shippingAddress billingAddress basketItems card installment installmentQuoteToken force3D cardRewardSelection routing metadata)
+  @fields_without_blocks ~w(paymentMethod amount currency orderId paymentChannel paymentGroup callbackUrl locale description customerId preauth buyer shippingAddress billingAddress basketItems card installment installmentQuoteToken force3D cardRewardSelection methodFeeQuoteToken routing metadata)
   @block_fields ~w(mobileBilling wallet promissoryNote mealCard openBanking shoppingLoan bankTransfer)
   @card_only_fields ~w(card installment installmentQuoteToken force3D cardRewardSelection)
   @confirm_fields ~w(otp consentAccepted fields)
@@ -77,6 +77,11 @@ defmodule Lunixi.Payment.Method do
       {:ok, first <> Enum.map_join(rest, &String.capitalize/1)}
     end
   end
+
+  @doc false
+  # A buyer fee quote token (`pricing.quoteToken`).
+  def fee_quote_token?(value),
+    do: is_binary(value) and String.trim(value) != "" and String.length(value) <= 2048
 end
 
 defmodule Lunixi.Payment.ActionType do

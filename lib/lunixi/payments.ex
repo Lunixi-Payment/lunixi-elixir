@@ -207,8 +207,36 @@ defmodule Lunixi.Payments do
            )
   end
 
+  @doc """
+  Same as `methods/2` with the price of the sale: `amount:` (minor units) and
+  `currency:` add `pricing` to a method whose fee you pass on to the buyer. Show
+  `pricing.chargeAmount` and send `pricing.quoteToken` with
+  `Lunixi.Payment.DirectMethodPayment.with_method_fee_quote_token/2`.
+  """
+  def methods(client, method, opts) do
+    amount = opts[:amount]
+    currency = opts[:currency]
+
+    with {:ok, query} <- method_query(method),
+         true <- Guards.money?(amount) || Error.invalid("INTEGER_MINOR_AMOUNT"),
+         true <- Guards.currency?(currency) || Error.invalid("CURRENCY") do
+      Client.request(client, :get, "/api/v1/payments/methods",
+        query: query ++ [{"amount", amount}, {"currency", currency}]
+      )
+    end
+  end
+
+  defp method_query(nil), do: {:ok, []}
+
+  defp method_query(method) do
+    with {:ok, code} <- Method.normalize(method), do: {:ok, [{"paymentMethod", code}]}
+  end
+
   @doc "Same as `methods/2`."
   def list_payment_methods(client, method \\ nil), do: methods(client, method)
+
+  @doc "Same as `methods/3`."
+  def list_payment_methods(client, method, opts), do: methods(client, method, opts)
 
   @doc "List reward programmes without creating a payment."
   def list_card_rewards(client, body) do

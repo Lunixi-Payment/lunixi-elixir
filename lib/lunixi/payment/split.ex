@@ -14,7 +14,7 @@ defmodule Lunixi.Payment.Split do
 
   @statuses ~w(COMPOSING AUTHORIZING AWAITING_3DS AWAITING_ACTION AWAITING_CREDIT_APPROVAL AWAITING_REPLACEMENT_CARD AUTHORIZED CAPTURING COMPLETED COMPENSATING VOIDED FAILED RECONCILIATION_REQUIRED)
   @fields ~w(totalAmount currency ownerRef legs orderId ownerScope callbackUrl buyer billingAddress shippingAddress basketItems)
-  @leg_fields ~w(paymentMethod cardToken card cardRewardSelection amount force3D installment installmentQuoteToken routing mobileBilling wallet promissoryNote)
+  @leg_fields ~w(paymentMethod cardToken card cardRewardSelection amount force3D installment installmentQuoteToken methodFeeQuoteToken routing mobileBilling wallet promissoryNote)
   @card_leg_only_fields ~w(cardToken card cardRewardSelection force3D installmentQuoteToken)
   @list_filters ~w(status currency createdFrom createdTo orderId ownerRef limit after)
   @iso_8601 ~r/\A\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?)?\z/
@@ -77,9 +77,15 @@ defmodule Lunixi.Payment.Split do
 
     cond do
       Enum.any?(given, &(&1 not in Method.split_leg_block_fields())) -> leg_error()
-      method in [nil, "", "CARD"] -> if given == [], do: reward_leg(leg), else: leg_error()
+      method in [nil, "", "CARD"] -> card_leg(leg, given)
       true -> method_leg(leg, method, given)
     end
+  end
+
+  defp card_leg(leg, given) do
+    if given == [] and is_nil(leg["methodFeeQuoteToken"]),
+      do: reward_leg(leg),
+      else: leg_error()
   end
 
   defp reward_leg(%{"cardRewardSelection" => selection} = leg) do
@@ -102,6 +108,8 @@ defmodule Lunixi.Payment.Split do
          true <- name in Method.split_leg_block_fields() and given == [name],
          false <- Enum.any?(@card_leg_only_fields, &(not is_nil(leg[&1]))),
          true <- leg["installment"] in [nil, 1],
+         token = leg["methodFeeQuoteToken"],
+         true <- is_nil(token) or Method.fee_quote_token?(token),
          %{"providerCode" => code} = block <- leg[name],
          true <- MethodFields.provider_code?(code),
          fields = Map.delete(block, "providerCode"),

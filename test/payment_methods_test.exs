@@ -841,4 +841,35 @@ defmodule Lunixi.PaymentMethodsTest do
     assert_signed(second)
     assert Jason.decode!(second.body)["amount"] == "10000"
   end
+
+  test "priced methods and the fee quote token" do
+    client = start_client()
+    opts = [amount: "100000", currency: "TRY"]
+    assert {:ok, _} = Payments.list_payment_methods(client, "MOBILE_BILLING", opts)
+    assert_receive {:request, request}
+
+    assert request.path ==
+             "/api/v1/payments/methods?paymentMethod=MOBILE_BILLING&amount=100000&currency=TRY"
+
+    assert_signed(request)
+
+    assert Payments.list_payment_methods(client, nil, amount: "100000") == invalid("CURRENCY")
+
+    build = fn -> DirectMethodPayment.new("100000", "TRY", "order-1") end
+    token = &DirectMethodPayment.with_method_fee_quote_token/2
+
+    assert build.()
+           |> DirectMethodPayment.with_card(%{"cardToken" => "t"})
+           |> token.("quote-1")
+           |> DirectMethodPayment.to_map() == invalid("METHOD_FEE_QUOTE_TOKEN")
+
+    assert build.() |> token.(" ") |> DirectMethodPayment.to_map() ==
+             invalid("METHOD_FEE_QUOTE_TOKEN")
+
+    assert build.()
+           |> DirectMethodPayment.with_method_fields("MOBILE_BILLING", nil, %{})
+           |> token.("quote-1")
+           |> Map.fetch!(:payload)
+           |> Map.fetch!("methodFeeQuoteToken") == "quote-1"
+  end
 end
