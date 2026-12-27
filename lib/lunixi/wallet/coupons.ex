@@ -15,8 +15,9 @@ defmodule Lunixi.Wallet.Coupons do
     do: Wallet.invoke(client, "redeemCoupon", body: request, idempotency_key: key)
 
   @doc """
-  The end user's coupons (`GET /end-users/:endUserId/coupons`). Filters:
-  `programId`, `language` (`programId` required).
+  The end user's coupons (`GET /end-users/:endUserId/coupons`), each with
+  `redemptionChannel` and `partnerName`. Filters: `programId`, `language`
+  (`programId` required).
   """
   @spec list_for_end_user(Wallet.client(), String.t(), Wallet.fields()) :: Wallet.page()
   def list_for_end_user(client, end_user_id, filters),
@@ -95,9 +96,54 @@ defmodule Lunixi.Wallet.Coupons do
 
   @doc """
   Coupon redemptions (`GET /coupon-redemptions`). Filters: `campaignId`,
-  `endUserId`, `status`, `limit`.
+  `endUserId`, `status`, `limit`, `channel` (`APP`, `QR`, `API`, `PANEL`,
+  `PAYMENT`, `PARTNER`).
   """
   @spec list_redemptions(Wallet.client(), Wallet.fields()) :: Wallet.page()
   def list_redemptions(client, filters \\ %{}),
     do: Wallet.page(client, "listCouponRedemptions", query: filters)
+
+  @doc """
+  "Get the code" of a coupon campaign for an end user
+  (`POST /campaigns/:campaignId/claim-code`, `wallet:reward:event`, no key).
+  Body: `programId`, `endUserId`; optional `requestRef` (at most 128 printable
+  ASCII, no spaces; the same `requestRef` returns the same code), `language`
+  (at most 16). The answer: `%{"coupon" => %{"code", "campaignId", "title",
+  "description", "imageUrl", "validUntil", "redemptionChannel",
+  "partnerName"} | nil, "alreadyClaimed"}`; 409 `WALLET_COUPON_OUT_OF_STOCK`
+  when no code is left. Sends `wallet.coupon.claimed`.
+  """
+  @spec claim_code(Wallet.client(), String.t(), Wallet.fields()) :: Wallet.result()
+  def claim_code(client, campaign_id, request),
+    do:
+      Wallet.invoke(
+        client,
+        "claimCouponCode",
+        params: %{"campaignId" => campaign_id},
+        body: request
+      )
+
+  @doc """
+  Checks a partner coupon (`POST /coupons/partner/verify`, a key bound to the
+  partner, `wallet:coupon:partner`, no key). Body: `programId`, `couponCode`
+  (4-40 letters, digits, spaces and dashes; spaces and dashes are dropped).
+  The answer: `%{"coupon" => %{"couponCode", "campaignId", "campaignName",
+  "partnerName", "status", "validUntil", "claimedAt", "redemptionId",
+  "redeemedAt", "partnerReference"} | nil}`; `status` is one of
+  `Lunixi.Wallet.Values.partner_coupon_statuses/0`.
+  """
+  @spec verify_partner(Wallet.client(), Wallet.fields()) :: Wallet.result()
+  def verify_partner(client, request),
+    do: Wallet.invoke(client, "verifyPartnerCoupon", body: request)
+
+  @doc """
+  Uses a partner coupon (`POST /coupons/partner/redeem`,
+  `wallet:coupon:partner`). Body: `programId`, `couponCode`; optional
+  `partnerReference` (at most 128). The same `partnerReference` returns the
+  same use with `replayed: true`; another one is 409
+  `WALLET_COUPON_ALREADY_REDEEMED`. The key is required.
+  """
+  @spec redeem_partner(Wallet.client(), Wallet.fields(), String.t()) :: Wallet.result()
+  def redeem_partner(client, request, key),
+    do: Wallet.invoke(client, "redeemPartnerCoupon", body: request, idempotency_key: key)
 end

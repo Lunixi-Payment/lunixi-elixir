@@ -170,7 +170,7 @@ defmodule Lunixi.WalletCustomerSessionTest do
   end
 
   test "the portal routes never take an end-user id or an OTP channel" do
-    assert map_size(PortalValues.routes()) == 32
+    assert map_size(PortalValues.routes()) == 33
 
     for {name, route} <- PortalValues.routes(),
         forbidden <- ~w(endUserId otpChannel otpDestination customerIdentityId) do
@@ -525,6 +525,13 @@ defmodule Lunixi.WalletCustomerSessionTest do
            "qr-pay-1"
          )
        end},
+      {"priceQrPay",
+       fn ->
+         Portal.price_qr_pay(p, %{
+           payload: "LNX1|MERCHANT_DYNAMIC|TRY|sig",
+           sourceWalletAccountId: @account
+         })
+       end},
       {"completeQrPay",
        fn ->
          Portal.complete_qr_pay(
@@ -593,6 +600,29 @@ defmodule Lunixi.WalletCustomerSessionTest do
     redeem = Enum.find(calls(log), &String.ends_with?(&1.path, "/me/loyalty/redeem"))
     assert body(redeem)["idempotencyKey"] == "redeem-key-0001"
     refute Map.has_key?(redeem.headers, "idempotency-key")
+  end
+
+  test "price_qr_pay offers the instant discount and pay_qr carries the quote" do
+    {client, log, _} = start_client(&ok/1)
+    p = portal(client, memory())
+    {:ok, _} = Portal.save_session(p, issued(1))
+    price = %{"payload" => "LNX1|MERCHANT_DYNAMIC|TRY|sig", "sourceWalletAccountId" => @account}
+
+    assert {:ok, _} = Portal.price_qr_pay(p, price)
+    assert {:ok, _} = Portal.pay_qr(p, Map.put(price, "priceQuoteId", "q-1"), "qr-pay-1")
+
+    too_long = Map.put(price, "priceQuoteId", String.duplicate("q", 129))
+    assert {:error, %Error{kind: :invalid}} = Portal.pay_qr(p, too_long, "qr-pay-2")
+
+    assert {:error, %Error{kind: :invalid}} =
+             Portal.price_qr_pay(p, Map.put(price, "sourceWalletAccountId", "not-a-uuid"))
+
+    [priced, paid] = Enum.take(calls(log), -2)
+    assert priced.method == "POST"
+    assert String.ends_with?(priced.path, "/api/portal/v1/wallet/me/qr/pay/price")
+    refute Map.has_key?(priced.headers, "idempotency-key")
+    assert body(priced) == price
+    assert body(paid)["priceQuoteId"] == "q-1"
   end
 
   test "phone verification: the key is optional and an empty body is signed" do

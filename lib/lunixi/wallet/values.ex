@@ -106,6 +106,32 @@ defmodule Lunixi.Wallet.Values do
       idempotency_key: true,
       optional: ~w(name currencies)
     },
+    # Saved funding cards: a hosted card-save page (setup, 30 minutes), its
+    # state, the saved cards and removal. buyer and billingAddress as on the card
+    # top-up; the result also arrives as wallet.funding_card.added /
+    # wallet.funding_card.failed.
+    "startFundingCardSetup" => %{
+      method: "POST",
+      path: "/api/v1/wallet/end-users/:endUserId/funding-cards/setup",
+      idempotency_key: true,
+      required: ~w(buyer billingAddress),
+      optional: ~w(returnUrl shippingAddress)
+    },
+    "getFundingCardSetup" => %{
+      method: "GET",
+      path: "/api/v1/wallet/end-users/:endUserId/funding-cards/setups/:setupId",
+      idempotency_key: false
+    },
+    "listFundingCards" => %{
+      method: "GET",
+      path: "/api/v1/wallet/end-users/:endUserId/funding-cards",
+      idempotency_key: false
+    },
+    "deleteFundingCard" => %{
+      method: "DELETE",
+      path: "/api/v1/wallet/end-users/:endUserId/funding-cards/:cardId",
+      idempotency_key: false
+    },
     "createWalletAccount" => %{
       method: "POST",
       path: "/api/v1/wallet/wallets/:walletId/accounts",
@@ -288,7 +314,7 @@ defmodule Lunixi.Wallet.Values do
       # The payment provider requires the buyer and the billing address.
       required: ~w(creditWalletAccountId amount currency buyer billingAddress),
       optional:
-        ~w(fundingMerchantId savedCardUserKey savedCardToken savedConsumerToken savedPublicCardStorageToken returnUrl shippingAddress)
+        ~w(fundingMerchantId savedCardUserKey savedCardToken savedConsumerToken savedPublicCardStorageToken returnUrl shippingAddress paymentMethods)
     },
     "getTopup" => %{
       method: "GET",
@@ -313,7 +339,7 @@ defmodule Lunixi.Wallet.Values do
       idempotency_key: true,
       required: ~w(amount currency paymentPurpose basketItems),
       optional:
-        ~w(buyerWalletNo buyerPhone orderRef cashierRef otpDestination otpChannel locale orderDescription couponCode pointsToUse)
+        ~w(buyerWalletNo buyerPhone orderRef cashierRef otpDestination otpChannel locale orderDescription couponCode pointsToUse priceQuoteId)
     },
     # Platform payment (wallet:payment:platform): no cashierRef, no
     # businessAccountId.
@@ -323,7 +349,7 @@ defmodule Lunixi.Wallet.Values do
       idempotency_key: true,
       required: ~w(amount currency paymentPurpose basketItems businessExternalCustomerId),
       optional:
-        ~w(buyerWalletNo buyerPhone buyerExternalCustomerId orderRef otpDestination otpChannel locale orderDescription couponCode pointsToUse)
+        ~w(buyerWalletNo buyerPhone buyerExternalCustomerId orderRef otpDestination otpChannel locale orderDescription couponCode pointsToUse priceQuoteId)
     },
     # Coupon / points preview at payment: reserves nothing; fees and tax are
     # not part of it.
@@ -333,6 +359,17 @@ defmodule Lunixi.Wallet.Values do
       idempotency_key: false,
       required: ~w(amount currency),
       optional: ~w(buyerWalletNo buyerPhone couponCode pointsToUse)
+    },
+    # Instant discount at the till: prices the basket with the INSTANT
+    # campaigns; the quoteId (2 minutes, single use, nil without a campaign)
+    # goes to the payment as priceQuoteId. No businessAccountId; a paymentCode
+    # is only read.
+    "priceBasket" => %{
+      method: "POST",
+      path: "/api/v1/wallet/baskets/price",
+      idempotency_key: false,
+      required: ~w(amount currency basketItems),
+      optional: ~w(buyerWalletNo buyerPhone paymentCode orderDescription)
     },
     "approvePayment" => %{
       method: "POST",
@@ -348,7 +385,7 @@ defmodule Lunixi.Wallet.Values do
       required: ~w(code amount currency basketItems),
       # No pointsToUse: the customer attaches points to the payment code in the
       # app (400 WALLET_POINTS_NOT_ACCEPTED).
-      optional: ~w(orderRef paymentPurpose locale orderDescription couponCode)
+      optional: ~w(orderRef paymentPurpose locale orderDescription couponCode priceQuoteId)
     },
     "getPayment" => %{
       method: "GET",
@@ -719,7 +756,31 @@ defmodule Lunixi.Wallet.Values do
       method: "GET",
       path: "/api/v1/wallet/coupon-redemptions",
       idempotency_key: false,
-      query: ~w(campaignId endUserId status limit)
+      query: ~w(campaignId endUserId status limit channel)
+    },
+    # "Get the code" of a coupon campaign (wallet:reward:event): the same
+    # requestRef returns the same code.
+    "claimCouponCode" => %{
+      method: "POST",
+      path: "/api/v1/wallet/campaigns/:campaignId/claim-code",
+      idempotency_key: false,
+      required: ~w(programId endUserId),
+      optional: ~w(requestRef language)
+    },
+    # Partner coupons (wallet:coupon:partner, a key bound to the partner): check
+    # and use a code at the partner.
+    "verifyPartnerCoupon" => %{
+      method: "POST",
+      path: "/api/v1/wallet/coupons/partner/verify",
+      idempotency_key: false,
+      required: ~w(programId couponCode)
+    },
+    "redeemPartnerCoupon" => %{
+      method: "POST",
+      path: "/api/v1/wallet/coupons/partner/redeem",
+      idempotency_key: true,
+      required: ~w(programId couponCode),
+      optional: ~w(partnerReference)
     },
     # Quests.
     "listEndUserQuests" => %{
@@ -768,7 +829,7 @@ defmodule Lunixi.Wallet.Values do
       idempotency_key: false,
       required: ~w(templateKey programId name asset rewardQuantity),
       optional:
-        ~w(eventTypeCode minAmountMinor rewardType rewardOptions payerType payerAccountRef totalBudgetMinor startsAt endsAt displayMetadata refereeRewardQuantity bonusQuantity tierEveryN)
+        ~w(eventTypeCode minAmountMinor rewardType rewardOptions payerType payerAccountRef totalBudgetMinor startsAt endsAt displayMetadata refereeRewardQuantity bonusQuantity tierEveryN basketMatch rewardBasketMatch)
     },
     "listCampaigns" => %{
       method: "GET",
@@ -782,7 +843,7 @@ defmodule Lunixi.Wallet.Values do
       idempotency_key: false,
       required: ~w(programId name asset),
       optional:
-        ~w(payerType payerAccountRef accrualTiming accrualDelayDays startsAt endsAt stackable priority exclusiveGroup perOperationCapMinor minTransactionAmountMinor totalBudgetMinor perUserCapMinor displayMetadata ruleSet calculatorType calculatorParams kind rewardForm rewardTransferable rewardExpiryDays rewardConfig rewardLimits reviewTimeoutHours reviewTimeoutAction budgetAlertPercent paidRewardOnReversal rewardType rewardOptions variants ownerMerchantId)
+        ~w(payerType payerAccountRef accrualTiming accrualDelayDays startsAt endsAt stackable priority exclusiveGroup perOperationCapMinor minTransactionAmountMinor totalBudgetMinor perUserCapMinor displayMetadata ruleSet calculatorType calculatorParams kind rewardForm rewardTransferable rewardExpiryDays rewardConfig rewardLimits reviewTimeoutHours reviewTimeoutAction budgetAlertPercent paidRewardOnReversal rewardType rewardOptions variants ownerMerchantId rewardSpendScope applyMode redemptionChannel partnerName)
     },
     "getCampaign" => %{
       method: "GET",
@@ -799,13 +860,15 @@ defmodule Lunixi.Wallet.Values do
       method: "POST",
       path: "/api/v1/wallet/campaigns/:campaignId/versions",
       idempotency_key: false,
-      optional: ~w(ruleSet calculatorType calculatorParams rewardConfig)
+      optional:
+        ~w(ruleSet calculatorType calculatorParams rewardConfig rewardSpendScope applyMode)
     },
     "updateCampaignVersion" => %{
       method: "PATCH",
       path: "/api/v1/wallet/campaign-versions/:versionId",
       idempotency_key: false,
-      optional: ~w(ruleSet calculatorType calculatorParams rewardConfig)
+      optional:
+        ~w(ruleSet calculatorType calculatorParams rewardConfig rewardSpendScope applyMode)
     },
     "submitCampaignVersion" => %{
       method: "POST",
@@ -1198,6 +1261,76 @@ defmodule Lunixi.Wallet.Values do
   @doc "`vatRate`: a percentage string between 0 and 100, at most 2 fraction digits."
   @spec basket_vat_rate_pattern() :: Regex.t()
   def basket_vat_rate_pattern, do: ~r/\A(0|[1-9][0-9]?|100)(\.[0-9]{1,2})?\z/
+
+  # ── Instant discount, campaigns, partner coupons, funding cards ─────────
+
+  @doc """
+  4xx refusals of a payment that carries `priceQuoteId` (the `quoteId` of
+  `Lunixi.Wallet.Payments.price_basket/2`); nothing is booked: `invalid` (422,
+  not valid for this payment), `expired` (410, older than 2 minutes; price the
+  basket again), `used` (409, a quote is single use), `mismatch` (409, another
+  customer, terminal, basket or amount), `not_found` (404).
+  """
+  @spec price_quote_error_codes() :: %{atom() => String.t()}
+  def price_quote_error_codes,
+    do: %{
+      invalid: "WALLET_PRICE_QUOTE_INVALID",
+      expired: "WALLET_PRICE_QUOTE_EXPIRED",
+      used: "WALLET_PRICE_QUOTE_USED",
+      mismatch: "WALLET_PRICE_QUOTE_MISMATCH",
+      not_found: "WALLET_PRICE_QUOTE_NOT_FOUND"
+    }
+
+  @doc """
+  `calculatorType` of a campaign (and its versions). `nth_item_discount`:
+  `{nth 2-100, bps 1-10000, repeat?, pick? CHEAPEST | MOST_EXPENSIVE,
+  capMinor?}`; `fixed_price`: `{priceMinor, quantity 1-100, repeat?,
+  capMinor?}`; `bundle`: `{trigger, reward, rewardPriceMinor, maxPerBasket
+  1-100, capMinor?}` (CASHBACK only).
+  """
+  @spec campaign_calculator_types() :: [String.t()]
+  def campaign_calculator_types,
+    do: [
+      "fixed_amount",
+      "percentage",
+      "tiered",
+      "multiplier",
+      "fee_based",
+      "progressive",
+      "nth_item_discount",
+      "fixed_price",
+      "bundle"
+    ]
+
+  @doc """
+  `applyMode` of a campaign: `CASHBACK` after the payment (default) or
+  `INSTANT` at the till before it (`Lunixi.Wallet.Payments.price_basket/2` ->
+  `priceQuoteId`; cash CASHBACK campaigns with an amount or basket calculator,
+  wallet payments only).
+  """
+  @spec campaign_apply_modes() :: [String.t()]
+  def campaign_apply_modes, do: ["CASHBACK", "INSTANT"]
+
+  @doc "`redemptionChannel` of a coupon campaign, fixed at creation: in the wallet (`WALLET`, default) or at a partner (`PARTNER`, with `partnerName`)."
+  @spec coupon_redemption_channels() :: [String.t()]
+  def coupon_redemption_channels, do: ["WALLET", "PARTNER"]
+
+  @doc "`status` of a partner coupon (`Lunixi.Wallet.Coupons.verify_partner/2`, `redeem_partner/3`)."
+  @spec partner_coupon_statuses() :: [String.t()]
+  def partner_coupon_statuses, do: ["VALID", "REDEEMED", "EXPIRED", "INACTIVE", "NOT_CLAIMED"]
+
+  @doc "`status` of a funding card setup."
+  @spec funding_card_setup_statuses() :: [String.t()]
+  def funding_card_setup_statuses, do: ["PENDING", "COMPLETED", "FAILED"]
+
+  @doc "`failureReason` of a FAILED funding card setup (and `reason` of `wallet.funding_card.failed`)."
+  @spec funding_card_failure_reasons() :: [String.t()]
+  def funding_card_failure_reasons,
+    do: ["CARD_VERIFICATION_FAILED", "EXPIRED", "CARD_NOT_SAVED", "CARD_STORAGE_DISABLED"]
+
+  @doc "`paymentMethods` of a card top-up: narrows the program's top-up form."
+  @spec topup_form_methods() :: [String.t()]
+  def topup_form_methods, do: ["CARD", "BANK_TRANSFER", "OPEN_BANKING", "SHOPPING_LOAN"]
 
   @doc """
   `details` of 422 `WALLET_BULK_INSUFFICIENT_FUNDS` (`Lunixi.Error.details`):

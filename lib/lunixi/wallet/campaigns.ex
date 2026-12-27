@@ -15,7 +15,10 @@ defmodule Lunixi.Wallet.Campaigns do
   `name`, `asset`, `rewardQuantity`; optional `eventTypeCode`,
   `minAmountMinor`, `rewardType`, `rewardOptions`, `payerType`,
   `payerAccountRef`, `totalBudgetMinor`, `startsAt`, `endsAt`,
-  `displayMetadata`, `refereeRewardQuantity`, `bonusQuantity`, `tierEveryN`.
+  `displayMetadata`, `refereeRewardQuantity`, `bonusQuantity`, `tierEveryN`,
+  `basketMatch` (NTH_ITEM_DISCOUNT, FIXED_PRICE, BUNDLE), `rewardBasketMatch`
+  (the BUNDLE reward item). `rewardQuantity` `"0"` is accepted for BUNDLE
+  only (the reward item is free).
   """
   @spec create_from_template(Wallet.client(), Wallet.fields()) :: Wallet.result()
   def create_from_template(client, request),
@@ -35,7 +38,14 @@ defmodule Lunixi.Wallet.Campaigns do
   `rewardForm`, `rewardTransferable`, `rewardExpiryDays`, `rewardConfig`,
   `rewardLimits`, `reviewTimeoutHours`, `reviewTimeoutAction`,
   `budgetAlertPercent`, `paidRewardOnReversal`, `rewardType`, `rewardOptions`,
-  `variants`.
+  `variants`, `ownerMerchantId`, `rewardSpendScope` (`categories`,
+  `merchants`, `storeCodes`; SPENDABLE rewards only), `applyMode`
+  (`Lunixi.Wallet.Values.campaign_apply_modes/0`; INSTANT discounts at the
+  till through `Lunixi.Wallet.Payments.price_basket/2`), `redemptionChannel`
+  (`Lunixi.Wallet.Values.coupon_redemption_channels/0`, COUPON only, fixed at
+  creation), `partnerName` (required with PARTNER, at most 80).
+  `calculatorType`: `Lunixi.Wallet.Values.campaign_calculator_types/0`.
+  Campaign reads carry `redemptionChannel` and `partnerName`.
   """
   @spec create(Wallet.client(), Wallet.fields()) :: Wallet.result()
   def create(client, request), do: Wallet.invoke(client, "createCampaign", body: request)
@@ -61,7 +71,9 @@ defmodule Lunixi.Wallet.Campaigns do
 
   @doc """
   Adds a DRAFT version to a campaign (`POST /campaigns/:campaignId/versions`).
-  Optional: `ruleSet`, `calculatorType`, `calculatorParams`, `rewardConfig`.
+  Optional: `ruleSet`, `calculatorType`, `calculatorParams`, `rewardConfig`,
+  `rewardSpendScope`, `applyMode` (nothing is taken over from the previous
+  version).
   """
   @spec create_version(Wallet.client(), String.t(), Wallet.fields()) :: Wallet.result()
   def create_version(client, campaign_id, request \\ %{}),
@@ -75,7 +87,8 @@ defmodule Lunixi.Wallet.Campaigns do
 
   @doc """
   Changes a DRAFT version (`PATCH /campaign-versions/:versionId`). Optional:
-  `ruleSet`, `calculatorType`, `calculatorParams`, `rewardConfig`.
+  `ruleSet`, `calculatorType`, `calculatorParams`, `rewardConfig`,
+  `rewardSpendScope` (left out: kept; `%{}`: removed), `applyMode`.
   """
   @spec update_version(Wallet.client(), String.t(), Wallet.fields()) :: Wallet.result()
   def update_version(client, version_id, request \\ %{}),
@@ -119,7 +132,8 @@ defmodule Lunixi.Wallet.Campaigns do
     do: Wallet.invoke(client, "resumeCampaign", params: %{"campaignId" => campaign_id})
 
   @doc """
-  Replaces what the customer sees (displayMetadata)
+  Replaces what the customer sees (displayMetadata: `i18n.<language>.terms`,
+  `banner`, `actions`, `locations`; at most 16 KB)
   (`PUT /campaigns/:campaignId/display`). Body: `displayMetadata`.
   """
   @spec update_display(Wallet.client(), String.t(), Wallet.fields()) :: Wallet.result()

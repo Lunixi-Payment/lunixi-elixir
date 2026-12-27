@@ -437,4 +437,159 @@ defmodule Lunixi.WalletTest do
       assert Values.fee_refund_movement(purpose) == nil
     end
   end
+
+  test "price_basket is unkeyed and the payment carries the quote" do
+    alias Lunixi.Wallet.Payments
+    client = start_client(fn _ -> {200, ~s({"data":{"quoteId":"q-1"}})} end)
+    basket = OrderFixture.basket("10050")
+
+    price = %{
+      "amount" => "10050",
+      "currency" => "TRY",
+      "basketItems" => basket,
+      "buyerWalletNo" => "1000000001"
+    }
+
+    assert {:ok, %{"quoteId" => "q-1"}} = Payments.price_basket(client, price)
+    priced = sent()
+    assert priced.method == "POST"
+    assert priced.path == "/api/v1/wallet/baskets/price"
+    refute Map.has_key?(priced.headers, "idempotency-key")
+    assert Jason.decode!(priced.body) == price
+
+    pay = Map.merge(price, %{"paymentPurpose" => "ORDER", "priceQuoteId" => "q-1"})
+    assert {:ok, _} = Payments.request(client, pay, @key)
+    assert Jason.decode!(sent().body)["priceQuoteId"] == "q-1"
+
+    collect = %{
+      "code" => "123456",
+      "amount" => "10050",
+      "currency" => "TRY",
+      "basketItems" => basket,
+      "priceQuoteId" => "q-1"
+    }
+
+    assert {:ok, _} = Payments.collect(client, collect, @key)
+    assert Jason.decode!(sent().body)["priceQuoteId"] == "q-1"
+
+    assert {:error, %Error{kind: :invalid}} =
+             Payments.price_basket(client, Map.put(price, "businessAccountId", "ba_1"))
+
+    refute_received {:request, _}
+  end
+
+  test "funding cards: setup, its state, the list and removal" do
+    client = start_client(fn _ -> {200, ~s({"data":{"setupId":"setup-1"}})} end)
+    bare = %{"returnUrl" => "https://shop.example/cards"}
+
+    assert {:error, %Error{code: "ORDER_DETAILS_REQUIRED", fields: ["buyer", "billingAddress"]}} =
+             EndUsers.start_funding_card_setup(client, "eu1", bare, "fc-setup-1")
+
+    refute_received {:request, _}
+    request = Map.merge(bare, OrderFixture.parties())
+    assert {:ok, _} = EndUsers.start_funding_card_setup(client, "eu1", request, "fc-setup-1")
+    setup = sent()
+    base = "/api/v1/wallet/end-users/eu1/funding-cards"
+    assert setup.path == base <> "/setup"
+    assert setup.headers["idempotency-key"] == "fc-setup-1"
+    assert Jason.decode!(setup.body)["buyer"]["ip"] == "198.51.100.7"
+
+    assert {:ok, _} = EndUsers.get_funding_card_setup(client, "eu1", "setup-1")
+    assert %{method: "GET", path: path} = sent()
+    assert path == base <> "/setups/setup-1"
+
+    assert {:ok, _} = EndUsers.list_funding_cards(client, "eu1")
+    assert %{method: "GET", path: ^base} = sent()
+
+    assert {:ok, _} = EndUsers.delete_funding_card(client, "eu1", "card-1")
+    removal = sent()
+    assert removal.method == "DELETE"
+    assert removal.path == base <> "/card-1"
+    refute Map.has_key?(removal.headers, "idempotency-key")
+  end
+
+  test "claim code and partner coupons" do
+    alias Lunixi.Wallet.Coupons
+    client = start_client(fn _ -> {200, ~s({"data":{"coupon":null}})} end)
+    claim = %{"programId" => "p1", "endUserId" => "eu1", "requestRef" => "claim-1"}
+
+    assert {:ok, _} = Coupons.claim_code(client, "camp-1", claim)
+    claimed = sent()
+    assert claimed.path == "/api/v1/wallet/campaigns/camp-1/claim-code"
+    refute Map.has_key?(claimed.headers, "idempotency-key")
+    assert Jason.decode!(claimed.body) == claim
+
+    code = %{"programId" => "p1", "couponCode" => "AB12-CD34"}
+    assert {:ok, _} = Coupons.verify_partner(client, code)
+    verified = sent()
+    assert verified.path == "/api/v1/wallet/coupons/partner/verify"
+    refute Map.has_key?(verified.headers, "idempotency-key")
+
+    redeem = Map.put(code, "partnerReference", "till-7")
+    assert {:ok, _} = Coupons.redeem_partner(client, redeem, "partner-redeem-1")
+    redeemed = sent()
+    assert redeemed.path == "/api/v1/wallet/coupons/partner/redeem"
+    assert redeemed.headers["idempotency-key"] == "partner-redeem-1"
+    assert Jason.decode!(redeemed.body)["partnerReference"] == "till-7"
+
+    assert {:ok, _} = Coupons.list_redemptions(client, %{"channel" => "PARTNER"})
+    assert String.ends_with?(sent().path, "/coupon-redemptions?channel=PARTNER")
+
+    assert {:error, %Error{code: "IDEMPOTENCY_KEY_REQUIRED"}} =
+             Coupons.redeem_partner(client, redeem, nil)
+
+    refute_received {:request, _}
+  end
+
+  test "card top-up methods, campaign apply mode, spend scope and channel" do
+    alias Lunixi.Wallet.{Campaigns, Values}
+    client = start_client(fn _ -> {200, ~s({"data":{}})} end)
+
+    topup =
+      Map.merge(OrderFixture.parties(), %{
+        "creditWalletAccountId" => "wa1",
+        "amount" => "12550",
+        "currency" => "TRY",
+        "paymentMethods" => ["CARD", "BANK_TRANSFER"]
+      })
+
+    assert {:ok, _} = Topups.start_card(client, topup, @key)
+    assert Jason.decode!(sent().body)["paymentMethods"] == ["CARD", "BANK_TRANSFER"]
+
+    instant = %{
+      "programId" => "p1",
+      "name" => "Instant",
+      "asset" => "TRY",
+      "applyMode" => "INSTANT",
+      "calculatorType" => "nth_item_discount",
+      "rewardSpendScope" => %{"categories" => ["GROCERY"], "storeCodes" => ["S-1"]}
+    }
+
+    assert {:ok, _} = Campaigns.create(client, instant)
+    created = sent()
+    assert created.path == "/api/v1/wallet/campaigns"
+    assert Jason.decode!(created.body) == instant
+
+    partner = %{
+      "programId" => "p1",
+      "name" => "Partner",
+      "asset" => "TRY",
+      "kind" => "COUPON",
+      "redemptionChannel" => "PARTNER",
+      "partnerName" => "Partner Cafe"
+    }
+
+    assert {:ok, _} = Campaigns.create(client, partner)
+    assert Jason.decode!(sent().body)["partnerName"] == "Partner Cafe"
+
+    assert "INSTANT" in Values.campaign_apply_modes()
+    assert "nth_item_discount" in Values.campaign_calculator_types()
+    assert length(Values.campaign_calculator_types()) == 9
+    assert Values.coupon_redemption_channels() == ~w(WALLET PARTNER)
+    assert length(Values.partner_coupon_statuses()) == 5
+    assert Values.funding_card_setup_statuses() == ~w(PENDING COMPLETED FAILED)
+    assert length(Values.funding_card_failure_reasons()) == 4
+    assert Values.topup_form_methods() == ~w(CARD BANK_TRANSFER OPEN_BANKING SHOPPING_LOAN)
+    assert Values.price_quote_error_codes().expired == "WALLET_PRICE_QUOTE_EXPIRED"
+  end
 end

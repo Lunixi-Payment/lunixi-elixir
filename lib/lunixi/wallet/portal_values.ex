@@ -97,7 +97,15 @@ defmodule Lunixi.Wallet.PortalValues do
       path: @base <> "/me/qr/pay",
       idempotency_key: true,
       required: ~w(payload sourceWalletAccountId),
-      optional: ~w(amount locale)
+      optional: ~w(amount locale priceQuoteId)
+    },
+    # Instant discount of a dynamic merchant QR before paying: the quoteId goes
+    # to payQr as priceQuoteId. No key.
+    "priceQrPay" => %{
+      method: "POST",
+      path: @base <> "/me/qr/pay/price",
+      idempotency_key: false,
+      required: ~w(payload sourceWalletAccountId)
     },
     "completeQrPay" => %{
       method: "POST",
@@ -298,7 +306,15 @@ defmodule Lunixi.Wallet.PortalValues do
         %{"challengeId" => uuid, "code" => code6}
 
       "payQr" ->
-        %{"payload" => %{max: 2048}, "sourceWalletAccountId" => uuid, "locale" => locale8}
+        %{
+          "payload" => %{max: 2048},
+          "sourceWalletAccountId" => uuid,
+          "locale" => locale8,
+          "priceQuoteId" => %{max: 128}
+        }
+
+      "priceQrPay" ->
+        %{"payload" => %{max: 2048}, "sourceWalletAccountId" => uuid}
 
       "completeQrPay" ->
         %{

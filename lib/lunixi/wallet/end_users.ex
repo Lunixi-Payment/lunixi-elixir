@@ -88,7 +88,13 @@ defmodule Lunixi.Wallet.EndUsers do
         idempotency_key: key
       )
 
-  @doc "Balances of the end user's accounts (`GET /end-users/{endUserId}/balances`)."
+  @doc """
+  Balances of the end user's accounts (`GET /end-users/{endUserId}/balances`).
+  Every balance row carries `rewardScopes` (`amountMinor`, `categories`,
+  `merchantIds`, `storeCodes`, `earliestExpiresAt`): reward money usable only
+  on matching payments (part of `rewardSpendableMinor`; empty: usable on every
+  payment).
+  """
   @spec get_balances(Wallet.client(), String.t()) :: Wallet.result()
   def get_balances(client, end_user_id),
     do: Wallet.invoke(client, "getBalances", params: %{"endUserId" => end_user_id})
@@ -128,5 +134,57 @@ defmodule Lunixi.Wallet.EndUsers do
         params: %{"endUserId" => end_user_id},
         body: request,
         idempotency_key: key
+      )
+
+  # ── Funding cards ───────────────────────────────────────────────────────
+
+  @doc """
+  Opens a hosted page where the end user saves a funding card
+  (`POST /end-users/{endUserId}/funding-cards/setup`, `wallet:enduser:manage`).
+  `buyer` and `billingAddress` are required as on the card top-up (checked
+  before sending, `Lunixi.Payment.OrderDetails`); `returnUrl` (https, at most
+  2048, no fragment) and `shippingAddress` are optional. The answer:
+  `setupId`, `endUserId`, `status`
+  (`Lunixi.Wallet.Values.funding_card_setup_statuses/0`), `url`, `expiresAt`
+  (30 minutes), `cardId`, `card`, `alreadySaved`, `failureReason`
+  (`Lunixi.Wallet.Values.funding_card_failure_reasons/0`), `createdAt`,
+  `completedAt`. The result also arrives as `wallet.funding_card.added` /
+  `wallet.funding_card.failed`. The key is required.
+  """
+  @spec start_funding_card_setup(Wallet.client(), String.t(), Wallet.fields(), String.t()) ::
+          Wallet.result()
+  def start_funding_card_setup(client, end_user_id, request, key) do
+    with :ok <- Lunixi.Payment.OrderDetails.validate(request, basket: false),
+         do:
+           Wallet.invoke(client, "startFundingCardSetup",
+             params: %{"endUserId" => end_user_id},
+             body: request,
+             idempotency_key: key
+           )
+  end
+
+  @doc "The state of a funding card setup (`GET /end-users/{endUserId}/funding-cards/setups/{setupId}`); the same shape as the start answer."
+  @spec get_funding_card_setup(Wallet.client(), String.t(), String.t()) :: Wallet.result()
+  def get_funding_card_setup(client, end_user_id, setup_id),
+    do:
+      Wallet.invoke(client, "getFundingCardSetup",
+        params: %{"endUserId" => end_user_id, "setupId" => setup_id}
+      )
+
+  @doc """
+  The saved funding cards (`GET /end-users/{endUserId}/funding-cards`):
+  `%{"items" => [%{"id", "name", "maskedNumber", "lastFour", "expireMonth",
+  "expireYear", "brand", "bankName", "createdAt"}], "cardStorageEnabled"}`.
+  """
+  @spec list_funding_cards(Wallet.client(), String.t()) :: Wallet.result()
+  def list_funding_cards(client, end_user_id),
+    do: Wallet.invoke(client, "listFundingCards", params: %{"endUserId" => end_user_id})
+
+  @doc "Removes a saved funding card (`DELETE /end-users/{endUserId}/funding-cards/{cardId}`, `wallet:enduser:manage`): `%{\"deleted\" => true}`."
+  @spec delete_funding_card(Wallet.client(), String.t(), String.t()) :: Wallet.result()
+  def delete_funding_card(client, end_user_id, card_id),
+    do:
+      Wallet.invoke(client, "deleteFundingCard",
+        params: %{"endUserId" => end_user_id, "cardId" => card_id}
       )
 end

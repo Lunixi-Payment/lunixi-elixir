@@ -14,6 +14,10 @@ defmodule Lunixi.Wallet.Topups do
   `checkoutFormContent` (or follow `redirectUrl` / `threeDsHtml`); the wallet
   is credited when the payment completes (`wallet.topup.completed`). The key
   is required.
+
+  `paymentMethods` (`Lunixi.Wallet.Values.topup_form_methods/0`, at most 16)
+  only narrows the program's top-up form; a method the form does not offer
+  is a 400.
   """
   @spec start_card(Wallet.client(), Wallet.fields(), String.t()) :: Wallet.result()
   def start_card(client, request, key) do

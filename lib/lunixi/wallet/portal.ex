@@ -224,8 +224,17 @@ defmodule Lunixi.Wallet.Portal do
 
   # ── QR payment ──────────────────────────────────────────────────────────
 
-  @doc "Pays a scanned QR (`POST /me/qr/pay`): `payload`, `sourceWalletAccountId`, `amount` (static QR only), `locale`. The key is required."
+  @doc "Pays a scanned QR (`POST /me/qr/pay`): `payload`, `sourceWalletAccountId`, `amount` (static QR only), `locale`, `priceQuoteId` (the `quoteId` of `price_qr_pay/2`, at most 128). The key is required."
   def pay_qr(portal, request, key), do: data(portal, "payQr", body: request, idempotency_key: key)
+
+  @doc """
+  Instant discount of a dynamic merchant QR before paying
+  (`POST /me/qr/pay/price`, no key): `payload`, `sourceWalletAccountId`. The
+  answer: `quoteId` (`nil` without an INSTANT campaign), `currency`,
+  `amount`, `discountTotal`, `payableAmount`, `expiresAt`, `discounts`. Pass
+  `quoteId` to `pay_qr/3` as `priceQuoteId`.
+  """
+  def price_qr_pay(portal, request), do: data(portal, "priceQrPay", body: request)
 
   @doc "Completes it (`POST /me/qr/pay/{qrId}/complete`): `operationId`, `integrityHash`, `nonce`, `otpCode` and/or `trustedActionToken`. The key is required."
   def complete_qr_pay(portal, qr_id, request, key),

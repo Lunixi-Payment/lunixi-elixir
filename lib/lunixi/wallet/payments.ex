@@ -22,6 +22,10 @@ defmodule Lunixi.Wallet.Payments do
   coupon and loyalty points at payment; the answer adds `discountTotal`,
   `customerCharge` (taken from the buyer's balance) and `discounts`. The
   business receives the full `amount`.
+
+  `priceQuoteId` is the `quoteId` of `price_basket/2` (same customer,
+  terminal, basket and amount): the instant discount is taken off what the
+  customer pays (`Lunixi.Wallet.Values.price_quote_error_codes/0`).
   """
   @spec request(Wallet.client(), Wallet.fields(), String.t()) :: Wallet.result()
   def request(client, request, key),
@@ -51,6 +55,19 @@ defmodule Lunixi.Wallet.Payments do
   @spec quote(Wallet.client(), Wallet.fields()) :: Wallet.result()
   def quote(client, request), do: Wallet.invoke(client, "quotePaymentDiscount", body: request)
 
+  @doc """
+  Instant discount at the till before payment (`POST /baskets/price`, no
+  key). Body: `amount`, `currency`, `basketItems` (as for `request/3`);
+  optional `buyerWalletNo`, `buyerPhone`, `paymentCode` (read, not consumed),
+  `orderDescription`. No `businessAccountId`. The answer: `quoteId`
+  (2 minutes, single use; `nil` without an INSTANT campaign), `currency`,
+  `amount`, `discountTotal`, `payableAmount`, `expiresAt`, `discounts`
+  (`campaignId`, `amount`, `lines`). Pass `quoteId` to `request/3`,
+  `platform_buy/3` or `collect/3` as `priceQuoteId`.
+  """
+  @spec price_basket(Wallet.client(), Wallet.fields()) :: Wallet.result()
+  def price_basket(client, request), do: Wallet.invoke(client, "priceBasket", body: request)
+
   @doc "Approves a payment request: `buyerEndUserId`, `integrityHash`, `nonce` and optional `otpCode`, `trustedActionToken`. The key is required."
   @spec approve(Wallet.client(), String.t(), Wallet.fields(), String.t()) :: Wallet.result()
   def approve(client, operation_id, request, key),
@@ -61,7 +78,7 @@ defmodule Lunixi.Wallet.Payments do
         idempotency_key: key
       )
 
-  @doc "Collects with the payment code the buyer shows: `code`, `amount`, `currency`, `basketItems` and optional `orderRef`, `paymentPurpose`, `locale`, `orderDescription`, `couponCode`. Points are chosen by the customer when creating the code (`pointsToUse` here is refused, 400 `WALLET_POINTS_NOT_ACCEPTED`); the answer carries `discountTotal`, `customerCharge` and `discounts`. The key is required."
+  @doc "Collects with the payment code the buyer shows: `code`, `amount`, `currency`, `basketItems` and optional `orderRef`, `paymentPurpose`, `locale`, `orderDescription`, `couponCode`. Points are chosen by the customer when creating the code (`pointsToUse` here is refused, 400 `WALLET_POINTS_NOT_ACCEPTED`); the answer carries `discountTotal`, `customerCharge` and `discounts`. `priceQuoteId` takes the instant discount of `price_basket/2`. The key is required."
   @spec collect(Wallet.client(), Wallet.fields(), String.t()) :: Wallet.result()
   def collect(client, request, key),
     do: Wallet.invoke(client, "collectByCode", body: request, idempotency_key: key)
@@ -71,7 +88,7 @@ defmodule Lunixi.Wallet.Payments do
   def get(client, operation_id),
     do: Wallet.invoke(client, "getPayment", params: %{"operationId" => operation_id})
 
-  @doc "Refunds a completed payment in full or in part. Without `amount` and `items` the remaining amount is refunded; `items` (`lineNo`, `amount?`, `quantity?`) names the returned basket lines. The payment becomes `REVERSED` with the last refund; `currency` and `orderRef` are optional checks. The key is required and is the refund's identity: retry a timeout or 5xx with the same key; a new key is a new refund."
+  @doc "Refunds a completed payment in full or in part. Without `amount` and `items` the remaining amount is refunded; `items` (`lineNo`, `amount?`, `quantity?`) names the returned basket lines. The payment becomes `REVERSED` with the last refund; `currency` and `orderRef` are optional checks. The key is required and is the refund's identity: retry a timeout or 5xx with the same key; a new key is a new refund. The answer adds `customerRefundAmount` (`customerCashAmount` to the main balance + `customerRewardAmount` to the reward balance), `discountRefundAmount` (the discount's share back to its payer) and `totalCustomerRefunded`; `nil` on an older refund."
   @spec refund(Wallet.client(), String.t(), Wallet.fields(), String.t()) :: Wallet.result()
   def refund(client, operation_id, request, key),
     do:
