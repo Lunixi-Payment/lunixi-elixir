@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.20.1 — 2026-12-29
+
+- Development dependencies: `mint` 1.12.2 in the development lock (security advisories). The published package and its runtime dependency ranges are unchanged.
+
 ## 2.20.0 — 2026-12-29
 
 - Wallet top-ups: new `Lunixi.Wallet.Topups.get_methods(client, program_id)` lists the top-up methods of a program (`GET /api/v1/wallet/programs/{programId}/topup-methods`): `topupMethods` (the methods a method top-up opens: `OPEN_BANKING`, `REQUEST_TO_PAY`, `SHOPPING_LOAN`; empty when none) and `topupFormMethods` (the methods the card top-up form opens; `["CARD"]` without a setting). New `Lunixi.Wallet.Topups.list_method_banks(client, filters)` (`programId`, `method`) lists the banks the customer can choose for a method top-up (`GET /api/v1/wallet/topups/method/banks`; `programId` and `method` required): `items` of `bankCode` and `bankName`, empty when the program does not offer the method.
