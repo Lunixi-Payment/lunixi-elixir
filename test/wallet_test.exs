@@ -592,4 +592,61 @@ defmodule Lunixi.WalletTest do
     assert Values.topup_form_methods() == ~w(CARD BANK_TRANSFER OPEN_BANKING SHOPPING_LOAN)
     assert Values.price_quote_error_codes().expired == "WALLET_PRICE_QUOTE_EXPIRED"
   end
+
+  test "top-up methods, method banks, loan code resend and consent" do
+    alias Lunixi.Wallet.Values
+    client = start_client(fn _ -> {200, ~s({"data":{}})} end)
+
+    assert {:ok, _} = Topups.get_methods(client, "p1")
+    assert %{method: "GET", path: "/api/v1/wallet/programs/p1/topup-methods"} = sent()
+
+    assert {:ok, _} =
+             Topups.list_method_banks(client, %{"programId" => "p1", "method" => "OPEN_BANKING"})
+
+    banks = sent()
+    uri = URI.parse(banks.path)
+    assert banks.method == "GET"
+    assert uri.path == "/api/v1/wallet/topups/method/banks"
+    assert URI.decode_query(uri.query) == %{"programId" => "p1", "method" => "OPEN_BANKING"}
+
+    assert {:ok, _} = Topups.resend_loan_verification(client, @op)
+    resend = sent()
+    assert resend.method == "POST"
+    assert resend.path == "/api/v1/wallet/topups/#{@op}/loan/verification/resend"
+    refute Map.has_key?(resend.headers, "idempotency-key")
+
+    consent = %{
+      "textId" => "loan-consent-tr",
+      "version" => "2026-12-01",
+      "acceptedAt" => "2026-12-27T10:15:00Z"
+    }
+
+    assert {:ok, _} =
+             Topups.start_loan(client, @op, %{"offerId" => "offer-1", "consent" => consent}, @key)
+
+    start = sent()
+    assert Jason.decode!(start.body) == %{"offerId" => "offer-1", "consent" => consent}
+    assert start.headers["idempotency-key"] == @key
+
+    topup =
+      Map.merge(OrderFixture.parties(), %{
+        "creditWalletAccountId" => "wa1",
+        "amount" => "12550",
+        "currency" => "TRY",
+        "fundingCardId" => "fc1",
+        "endUserId" => "eu1"
+      })
+
+    assert {:ok, _} = Topups.start_card(client, topup, @key)
+    card = Jason.decode!(sent().body)
+    assert {card["fundingCardId"], card["endUserId"]} == {"fc1", "eu1"}
+
+    assert {:error, %Error{}} = Topups.list_method_banks(client, %{"programId" => "p1"})
+    refute_received {:request, _}
+
+    assert Values.loan_topup_error_codes().code_invalid == "WALLET_LOAN_CODE_INVALID"
+    assert Values.loan_topup_error_codes().applicant_invalid == "WALLET_LOAN_APPLICANT_INVALID"
+    assert Values.loan_topup_error_codes().not_eligible == "WALLET_LOAN_NOT_ELIGIBLE"
+    assert map_size(Values.loan_topup_error_codes()) == 10
+  end
 end

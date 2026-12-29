@@ -314,7 +314,7 @@ defmodule Lunixi.Wallet.Values do
       # The payment provider requires the buyer and the billing address.
       required: ~w(creditWalletAccountId amount currency buyer billingAddress),
       optional:
-        ~w(fundingMerchantId savedCardUserKey savedCardToken savedConsumerToken savedPublicCardStorageToken returnUrl shippingAddress paymentMethods)
+        ~w(fundingMerchantId savedCardUserKey savedCardToken savedConsumerToken savedPublicCardStorageToken returnUrl shippingAddress paymentMethods fundingCardId endUserId force3D)
     },
     "getTopup" => %{
       method: "GET",
@@ -991,6 +991,18 @@ defmodule Lunixi.Wallet.Values do
     },
     # Top-up by open banking / request-to-pay / shopping loan (method); the loan
     # steps follow the operation the method top-up returned.
+    "getProgramTopupMethods" => %{
+      method: "GET",
+      path: "/api/v1/wallet/programs/:programId/topup-methods",
+      idempotency_key: false
+    },
+    "listMethodTopupBanks" => %{
+      method: "GET",
+      path: "/api/v1/wallet/topups/method/banks",
+      idempotency_key: false,
+      query: ~w(programId method),
+      required_query: ~w(programId method)
+    },
     "startMethodTopup" => %{
       method: "POST",
       path: "/api/v1/wallet/topups/method",
@@ -1004,6 +1016,12 @@ defmodule Lunixi.Wallet.Values do
       idempotency_key: false,
       required: ~w(identityNumber birthDate phone)
     },
+    # A new code for the started verification (no body).
+    "resendLoanTopupVerification" => %{
+      method: "POST",
+      path: "/api/v1/wallet/topups/:operationId/loan/verification/resend",
+      idempotency_key: false
+    },
     "getLoanTopupOffers" => %{
       method: "POST",
       path: "/api/v1/wallet/topups/:operationId/loan/offers",
@@ -1014,7 +1032,9 @@ defmodule Lunixi.Wallet.Values do
       method: "POST",
       path: "/api/v1/wallet/topups/:operationId/loan/start",
       idempotency_key: true,
-      required: ~w(offerId)
+      required: ~w(offerId),
+      # consent: %{textId, version, acceptedAt} of the accepted loan consent text.
+      optional: ~w(consent)
     },
     # Merchant-vouched customer session (permission wallet:customer-session:create).
     # No end-user id, identity id, tenant, channel or shop name in the body.
@@ -1331,6 +1351,30 @@ defmodule Lunixi.Wallet.Values do
   @doc "`paymentMethods` of a card top-up: narrows the program's top-up form."
   @spec topup_form_methods() :: [String.t()]
   def topup_form_methods, do: ["CARD", "BANK_TRANSFER", "OPEN_BANKING", "SHOPPING_LOAN"]
+
+  @doc """
+  Error codes of the shopping-loan top-up steps (`loan/verification`,
+  `loan/verification/resend`, `loan/offers`, `loan/start`): `code_invalid`
+  (422, wrong one-time code; `details.attemptsRemaining`), `otp_max_attempts`
+  (429), `otp_expired` (410), `otp_not_found` (404), `otp_cooldown` (429,
+  `details.retryAfterSeconds`), `otp_resend_limit` (429), `applicant_invalid`
+  (422, `details.field`), `not_eligible` (422), `operation_state_invalid`
+  (409), `payment_unavailable` (503, retry later).
+  """
+  @spec loan_topup_error_codes() :: %{atom() => String.t()}
+  def loan_topup_error_codes,
+    do: %{
+      code_invalid: "WALLET_LOAN_CODE_INVALID",
+      otp_max_attempts: "WALLET_OTP_MAX_ATTEMPTS",
+      otp_expired: "WALLET_OTP_EXPIRED",
+      otp_not_found: "WALLET_OTP_NOT_FOUND",
+      otp_cooldown: "WALLET_OTP_COOLDOWN",
+      otp_resend_limit: "WALLET_OTP_RESEND_LIMIT",
+      applicant_invalid: "WALLET_LOAN_APPLICANT_INVALID",
+      not_eligible: "WALLET_LOAN_NOT_ELIGIBLE",
+      operation_state_invalid: "WALLET_OPERATION_STATE_INVALID",
+      payment_unavailable: "WALLET_PAYMENT_UNAVAILABLE"
+    }
 
   @doc """
   `details` of 422 `WALLET_BULK_INSUFFICIENT_FUNDS` (`Lunixi.Error.details`):
